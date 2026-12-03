@@ -1,0 +1,417 @@
+using System.Collections.Generic;
+using CardboardPets.Core;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace CardboardPets.Workshop
+{
+    /// <summary>
+    /// Prototipo 1 — Dibujar un contorno y recortarlo siguiendo la línea con unas tijeras.
+    /// Flujo: Dibujar -> Cortar -> Listo. Al terminar el polígono limpio queda en ShapeStore.
+    /// </summary>
+    public class WorkshopController : MonoBehaviour
+    {
+        enum State { Draw, Cut, Done }
+
+        // ---- Parámetros (ajustables desde el panel o el inspector)
+        [Header("Hoja de cartón (mundo)")]
+        public Vector2 sheetSize = new Vector2(15f, 9f);
+
+        [Header("Dibujo")]
+        public float strokeSpacing = 0.06f;
+
+        [Header("Corte")]
+        [Range(0f, 1f)] public float assist = 0.65f;     // cuánto "imanta" la tijera a la línea
+        public float startRadius = 0.7f;                  // radio para empezar/continuar un corte
+        public float closeRadius = 0.5f;                  // radio para cerrar el corte
+        public float trailSpacing = 0.04f;
+        public float cleanEpsilon = 0.03f;
+        public float minArea = 0.3f;
+        public float followSharpness = 25f;               // suavizado de la tijera
+
+        [Header("Pieza recortada")]
+        public float pieceThickness = 0.06f;
+
+        State state = State.Draw;
+        Camera cam;
+
+        readonly List<Vector2> stroke = new List<Vector2>();
+        List<Vector2> contour;                            // línea dibujada (cerrada)
+        readonly List<Vector2> trail = new List<Vector2>();
+        List<Vector2> cutPolygon;
+
+        LineRenderer strokeLine, trailLine, bladeA, bladeB;
+        GameObject sheetObj, pieceObj, shadowObj;
+        Material cardboardFace, cardboardEdge, lineMat;
+
+        bool drawing, cutting;
+        Vector2 bladePos, bladeDir = Vector2.right;
+        float cutDistance, contourLength;
+        float precision;                                  // 0..100
+        string message = "";
+
+        Rect panelRect;
+
+        // ------------------------------------------------------------------ Setup
+
+        void Awake()
+        {
+            cam = Camera.main;
+            cam.orthographic = true;
+            cam.orthographicSize = 5f;
+            cam.transform.position = new Vector3(0, 0, -10);
+            cam.transform.rotation = Quaternion.identity;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.16f, 0.14f, 0.13f);
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.6f, 0.57f, 0.52f);
+
+            var face = CardboardTextures.CreateFace(512, 3);
+            cardboardFace = CardboardTextures.LitMaterial(face);
+            cardboardEdge = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
+            lineMat = CardboardTextures.UnlitMaterial(Color.white);
+
+            BuildSheet(face);
+            strokeLine = MakeLine("Stroke", new Color(0.18f, 0.12f, 0.1f), 0.07f, -0.3f);
+            trailLine = MakeLine("CutTrail", new Color(1f, 0.95f, 0.8f), 0.05f, -0.35f);
+            bladeA = MakeLine("BladeA", new Color(0.85f, 0.88f, 0.95f), 0.09f, -0.5f);
+            bladeB = MakeLine("BladeB", new Color(0.85f, 0.88f, 0.95f), 0.09f, -0.5f);
+            bladeA.positionCount = bladeB.positionCount = 2;
+            bladeA.enabled = bladeB.enabled = false;
+        }
+
+        void BuildSheet(Texture faceTexture)
+        {
+            sheetObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            sheetObj.name = "Sheet";
+            Destroy(sheetObj.GetComponent<Collider>());
+            sheetObj.transform.position = new Vector3(0, 0, 0.5f);
+            sheetObj.transform.localScale = new Vector3(sheetSize.x, sheetSize.y, 1f);
+            var mat = CardboardTextures.LitMaterial(faceTexture);
+            mat.mainTextureScale = new Vector2(sheetSize.x / 6f, sheetSize.y / 6f);
+            sheetObj.GetComponent<Renderer>().sharedMaterial = mat;
+        }
+
+        LineRenderer MakeLine(string lineName, Color color, float width, float z)
+        {
+            var go = new GameObject(lineName);
+            go.transform.SetParent(transform, false);
+            var lr = go.AddComponent<LineRenderer>();
+            lr.sharedMaterial = lineMat;
+            lr.startColor = lr.endColor = color;
+            lr.startWidth = lr.endWidth = width;
+            lr.useWorldSpace = true;
+            lr.numCapVertices = 4;
+            lr.numCornerVertices = 3;
+            lr.positionCount = 0;
+            var p = lr.transform.position; p.z = z; lr.transform.position = p;
+            lr.alignment = LineAlignment.TransformZ;
+            lr.transform.rotation = Quaternion.identity;
+            return lr;
+        }
+
+        // ------------------------------------------------------------------ Entrada
+
+        Vector2 MouseWorld()
+        {
+            Vector3 m = Input.mousePosition;
+            m.z = -cam.transform.position.z;
+            return cam.ScreenToWorldPoint(m);
+        }
+
+        Vector2 ClampToSheet(Vector2 p)
+        {
+            return new Vector2(Mathf.Clamp(p.x, -sheetSize.x * 0.5f, sheetSize.x * 0.5f),
+                               Mathf.Clamp(p.y, -sheetSize.y * 0.5f, sheetSize.y * 0.5f));
+        }
+
+        bool PointerOverPanel()
+        {
+            Vector2 gui = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y) / GuiScale();
+            return panelRect.Contains(gui);
+        }
+
+        float GuiScale() => Mathf.Max(1f, Screen.height / 720f);
+
+        void Update()
+        {
+            switch (state)
+            {
+                case State.Draw: UpdateDraw(); break;
+                case State.Cut: UpdateCut(); break;
+            }
+        }
+
+        // ------------------------------------------------------------------ Dibujo
+
+        void UpdateDraw()
+        {
+            Vector2 m = ClampToSheet(MouseWorld());
+
+            if (Input.GetMouseButtonDown(0) && !PointerOverPanel())
+            {
+                drawing = true;
+                stroke.Clear();
+                stroke.Add(m);
+                message = "";
+                RefreshStrokeLine(false);
+            }
+            else if (drawing && Input.GetMouseButton(0))
+            {
+                if (Vector2.Distance(stroke[stroke.Count - 1], m) >= strokeSpacing)
+                {
+                    stroke.Add(m);
+                    RefreshStrokeLine(false);
+                }
+            }
+            else if (drawing && Input.GetMouseButtonUp(0))
+            {
+                drawing = false;
+                float len = 0f;
+                for (int i = 1; i < stroke.Count; i++) len += Vector2.Distance(stroke[i - 1], stroke[i]);
+                if (stroke.Count < 10 || len < 2f)
+                {
+                    message = "El trazo es muy corto. Dibujá una forma más grande.";
+                    stroke.Clear();
+                    RefreshStrokeLine(false);
+                    return;
+                }
+                BeginCut();
+            }
+        }
+
+        void RefreshStrokeLine(bool closed)
+        {
+            strokeLine.loop = closed;
+            strokeLine.positionCount = stroke.Count;
+            for (int i = 0; i < stroke.Count; i++)
+                strokeLine.SetPosition(i, new Vector3(stroke[i].x, stroke[i].y, -0.3f));
+        }
+
+        void BeginCut()
+        {
+            contour = new List<Vector2>(stroke);
+            contourLength = PolygonUtils.Perimeter(contour);
+            RefreshStrokeLine(true);
+            trail.Clear();
+            trailLine.positionCount = 0;
+            cutDistance = 0f;
+            cutting = false;
+            state = State.Cut;
+            message = "";
+        }
+
+        // ------------------------------------------------------------------ Corte
+
+        void UpdateCut()
+        {
+            Vector2 raw = ClampToSheet(MouseWorld());
+
+            if (Input.GetMouseButtonDown(0) && !PointerOverPanel())
+            {
+                Vector2 anchor = trail.Count == 0 ? contour[0] : trail[trail.Count - 1];
+                if (Vector2.Distance(raw, anchor) <= startRadius)
+                {
+                    cutting = true;
+                    bladePos = raw;
+                    if (trail.Count == 0) { trail.Add(bladePos); }
+                    message = "";
+                }
+                else
+                {
+                    message = trail.Count == 0
+                        ? "Empezá a cortar cerca del inicio de la línea."
+                        : "Seguí desde el último punto del corte.";
+                }
+            }
+
+            if (cutting && Input.GetMouseButton(0))
+            {
+                Vector2 closest = PolygonUtils.ClosestPointOnClosed(contour, raw, out _);
+                Vector2 target = Vector2.Lerp(raw, closest, assist);
+                Vector2 prev = bladePos;
+                bladePos = Vector2.Lerp(bladePos, target, 1f - Mathf.Exp(-followSharpness * Time.deltaTime));
+
+                Vector2 delta = bladePos - prev;
+                if (delta.sqrMagnitude > 1e-8f) bladeDir = Vector2.Lerp(bladeDir, delta.normalized, 0.4f).normalized;
+
+                if (Vector2.Distance(trail[trail.Count - 1], bladePos) >= trailSpacing)
+                {
+                    cutDistance += Vector2.Distance(trail[trail.Count - 1], bladePos);
+                    trail.Add(bladePos);
+                    trailLine.positionCount = trail.Count;
+                    trailLine.SetPosition(trail.Count - 1, new Vector3(bladePos.x, bladePos.y, -0.35f));
+
+                    if (cutDistance >= contourLength * 0.85f &&
+                        Vector2.Distance(bladePos, trail[0]) <= closeRadius)
+                    {
+                        cutting = false;
+                        FinishCut(trail);
+                    }
+                }
+            }
+            else if (cutting && Input.GetMouseButtonUp(0))
+            {
+                cutting = false;
+            }
+
+            UpdateBlades(raw);
+        }
+
+        void UpdateBlades(Vector2 mouse)
+        {
+            bool show = state == State.Cut;
+            bladeA.enabled = bladeB.enabled = show;
+            if (!show) return;
+
+            Vector2 pos = cutting ? bladePos : mouse;
+            float open = cutting ? 10f + 18f * (0.5f + 0.5f * Mathf.Sin(cutDistance * 10f)) : 24f;
+            Vector2 back = -bladeDir;
+            Vector2 a = Rotate(back, open) * 0.7f;
+            Vector2 b = Rotate(back, -open) * 0.7f;
+            bladeA.SetPosition(0, new Vector3(pos.x, pos.y, -0.5f));
+            bladeA.SetPosition(1, new Vector3(pos.x + a.x, pos.y + a.y, -0.5f));
+            bladeB.SetPosition(0, new Vector3(pos.x, pos.y, -0.5f));
+            bladeB.SetPosition(1, new Vector3(pos.x + b.x, pos.y + b.y, -0.5f));
+        }
+
+        static Vector2 Rotate(Vector2 v, float degrees)
+        {
+            float r = degrees * Mathf.Deg2Rad, c = Mathf.Cos(r), s = Mathf.Sin(r);
+            return new Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        void AutoCut()
+        {
+            if (state != State.Cut) return;
+            trail.Clear();
+            trail.AddRange(contour);
+            trailLine.positionCount = 0;
+            FinishCut(contour);
+        }
+
+        void FinishCut(IList<Vector2> raw)
+        {
+            if (!PolygonUtils.TryClean(raw, cleanEpsilon, minArea, out List<Vector2> poly, out string error))
+            {
+                message = "Corte inválido: " + error + " Probá de nuevo.";
+                trail.Clear();
+                trailLine.positionCount = 0;
+                cutDistance = 0f;
+                return;
+            }
+
+            // Precisión: desviación media de lo cortado respecto a lo dibujado.
+            float sum = 0f;
+            foreach (var p in poly)
+            {
+                PolygonUtils.ClosestPointOnClosed(contour, p, out float d);
+                sum += d;
+            }
+            float mean = sum / poly.Count;
+            precision = Mathf.Clamp01(1f - mean / 0.3f) * 100f;
+
+            cutPolygon = poly;
+            ShapeStore.Set(poly);
+            SpawnPiece(poly);
+            state = State.Done;
+            message = "";
+        }
+
+        void SpawnPiece(List<Vector2> poly)
+        {
+            DestroyPiece();
+
+            shadowObj = new GameObject("PieceShadow");
+            shadowObj.AddComponent<MeshFilter>().sharedMesh = CardboardMeshBuilder.BuildFlat(poly);
+            var sr = shadowObj.AddComponent<MeshRenderer>();
+            sr.sharedMaterial = CardboardTextures.UnlitMaterial(new Color(0, 0, 0, 0.35f));
+            shadowObj.transform.position = new Vector3(0.14f, -0.14f, 0.3f);
+
+            pieceObj = new GameObject("CutPiece");
+            pieceObj.AddComponent<MeshFilter>().sharedMesh =
+                CardboardMeshBuilder.Build(poly, pieceThickness, 0.4f);
+            pieceObj.AddComponent<MeshRenderer>().sharedMaterials = new[] { cardboardFace, cardboardEdge, cardboardFace };
+            pieceObj.transform.position = new Vector3(0, 0, -0.1f);
+        }
+
+        void DestroyPiece()
+        {
+            if (pieceObj != null) Destroy(pieceObj);
+            if (shadowObj != null) Destroy(shadowObj);
+        }
+
+        void Discard()
+        {
+            DestroyPiece();
+            stroke.Clear();
+            trail.Clear();
+            contour = null;
+            cutPolygon = null;
+            drawing = cutting = false;
+            cutDistance = 0f;
+            precision = 0f;
+            RefreshStrokeLine(false);
+            trailLine.positionCount = 0;
+            state = State.Draw;
+            message = "Cartón descartado. Podés dibujar de nuevo.";
+            ShapeStore.Clear();
+        }
+
+        // ------------------------------------------------------------------ UI (IMGUI)
+
+        void OnGUI()
+        {
+            float s = GuiScale();
+            GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
+            panelRect = new Rect(10, 10, 320, 330);
+
+            GUI.Box(panelRect, "PROTOTIPO 1 — Dibujo y recorte");
+            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
+
+            switch (state)
+            {
+                case State.Draw:
+                    GUILayout.Label("1) Dibujá el contorno de tu criatura con el mouse (mantené click).");
+                    break;
+                case State.Cut:
+                    GUILayout.Label("2) Hacé click cerca del inicio de la línea y arrastrá las tijeras siguiendo el trazo hasta cerrar la forma.");
+                    GUILayout.Label($"Progreso: {Mathf.Clamp01(cutDistance / Mathf.Max(contourLength, 0.01f)) * 100f:0}%");
+                    break;
+                case State.Done:
+                    GUILayout.Label("3) ¡Recorte listo!");
+                    GUILayout.Label($"Puntos del polígono: {cutPolygon.Count}");
+                    GUILayout.Label($"Área: {Mathf.Abs(PolygonUtils.SignedArea(cutPolygon)):0.00} u²");
+                    GUILayout.Label($"Precisión del corte: {precision:0}%");
+                    break;
+            }
+
+            GUILayout.Space(6);
+            GUILayout.Label($"Asistencia de la tijera: {assist:0.00}  (0 = a pulso, 1 = automático)");
+            assist = GUILayout.HorizontalSlider(assist, 0f, 1f);
+
+            if (!string.IsNullOrEmpty(message))
+            {
+                GUILayout.Space(4);
+                GUILayout.Label("<color=#ffd27f>" + message + "</color>", RichLabel());
+            }
+
+            GUILayout.FlexibleSpace();
+            if (state == State.Cut && GUILayout.Button("Corte automático (saltar el recorte a mano)")) AutoCut();
+            if (state == State.Done && GUILayout.Button("Pintar la pieza  ▶  (Prototipo 3)"))
+                SceneManager.LoadScene("P3_Pintura");
+            if (state == State.Done && GUILayout.Button("Ver extrusión en 3D  ▶  (Prototipo 2)"))
+                SceneManager.LoadScene("P2_Extrusion");
+            if (state != State.Draw && GUILayout.Button("Descartar cartón y empezar de nuevo")) Discard();
+            GUILayout.EndArea();
+        }
+
+        GUIStyle richLabel;
+        GUIStyle RichLabel()
+        {
+            if (richLabel == null) richLabel = new GUIStyle(GUI.skin.label) { richText = true, wordWrap = true };
+            return richLabel;
+        }
+    }
+}
