@@ -7,7 +7,7 @@ namespace CardboardPets.EditorTools
 {
     /// <summary>
     /// Mantiene las escenas de Assets/Scenes registradas en Build Settings, para que
-    /// SceneManager.LoadScene("P1_Recorte" / "P2_Extrusion" / "P3_Pintura") funcione en el Editor
+    /// SceneManager.LoadScene("P1_Recorte" / "P2_Extrusion" / "P3_Personalizar" ...) funcione en el Editor
     /// sin tener que correr el menú de generación.
     /// </summary>
     [InitializeOnLoad]

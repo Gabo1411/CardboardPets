@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 using CardboardPets.Core;
+using CardboardPets.Painting;
 using CardboardPets.Table;
 using UnityEditor;
 using UnityEngine;
@@ -221,9 +222,63 @@ namespace CardboardPets.EditorTools
                 for (int i = 0; i < 60; i++) actor.Tick(1f / 60f);
                 Check("criatura: nombre se desvanece", actor.NameAlpha < 0.01f);
 
+                // Agarre por el punto más alto: la cima de un rectángulo de 3 de alto, a escala 0.5, está a 1.5
+                Check("criatura: altura del punto más alto", Mathf.Abs(actor.TopHeight - 1.5f) < 1e-3f, $"({actor.TopHeight:0.00})");
+                Check("criatura: el punto más alto queda bajo el cursor",
+                      Vector2.Distance(actor.GroundForTop(new Vector2(2f, 1f)), new Vector2(2f, 1f)) < 1e-3f);
+
+                // Accesorios: se crean como hijos de la criatura
+                var heart = AccessoryStore.Add(Star(), "Test");
+                var withAcc = CreatureStore.Add(PolygonUtils.NormalizeToBase(sq, CreatureStore.StandardSize), null, 0.25f);
+                withAcc.Accessories.Add(new PlacedAccessory { Data = heart, Position = new Vector3(0f, 1f, -0.2f) });
+                var go2 = new GameObject("TestCreature2");
+                var actor2 = go2.AddComponent<CreatureActor>();
+                actor2.Init(withAcc, ctx, plain, plain, 0.5f);
+                Check("accesorios: se pegan a la criatura", go2.GetComponentInChildren<AccessoryInstance>() != null);
+                Object.DestroyImmediate(go2);
+
                 Object.DestroyImmediate(go);
                 Object.DestroyImmediate(plain);
                 CreatureStore.Clear();
+            }
+
+            // 8) Accesorios y gizmos (matemática)
+            {
+                var data = AccessoryStore.Add(new List<Vector2> { new(10, 4), new(14, 4), new(14, 6), new(10, 6) }, "Caja");
+                Rect bb = PolygonUtils.Bounds(data.Polygon);
+                Check("accesorios: se normalizan (centro 0, dimensión mayor 1)",
+                      Mathf.Abs(bb.center.x) < 1e-4f && Mathf.Abs(bb.center.y) < 1e-4f && Mathf.Abs(Mathf.Max(bb.width, bb.height) - 1f) < 1e-4f);
+                Check("accesorios: nombre y biblioteca", data.Name == "Caja" && AccessoryStore.Library.Count >= 1);
+
+                var ray = new Ray(new Vector3(2f, 0f, -5f), Vector3.forward);
+                float t = TransformGizmo.RayAxisParam(ray, Vector3.zero, Vector3.right);
+                Check("gizmo: punto de la recta más cercano al rayo", Mathf.Abs(t - 2f) < 1e-4f, $"(t={t})");
+                Check("gizmo: recta paralela al rayo no se mueve",
+                      float.IsNaN(TransformGizmo.RayAxisParam(ray, Vector3.zero, Vector3.forward)));
+                Check("gizmo: rayo contra plano", TransformGizmo.RayPlane(ray, Vector3.zero, Vector3.forward, out var hit)
+                                                  && Vector3.Distance(hit, new Vector3(2f, 0f, 0f)) < 1e-4f);
+                Check("gizmo: distancia a segmento",
+                      Mathf.Abs(TransformGizmo.DistToSegment(new Vector2(1f, 1f), Vector2.zero, new Vector2(2f, 0f)) - 1f) < 1e-4f &&
+                      Mathf.Abs(TransformGizmo.DistToSegment(new Vector2(-1f, 0f), Vector2.zero, new Vector2(2f, 0f)) - 1f) < 1e-4f);
+
+                // Arrastrar una flecha de mover cambia la posición solo a lo largo del eje (sin escena: cámara real)
+                var camGo = new GameObject("TestCam");
+                var cam = camGo.AddComponent<Camera>();
+                cam.transform.position = new Vector3(0f, 0f, -10f);
+                cam.transform.rotation = Quaternion.identity;
+                var target = new GameObject("GizmoTarget").transform;
+                var gizmo = new TransformGizmo(null) { target = target };
+                Vector2 c0 = cam.WorldToScreenPoint(Vector3.zero);
+                float px = cam.WorldToScreenPoint(Vector3.right).x - c0.x;
+                Vector2 start = c0 + new Vector2(px * 0.5f, 0f);       // sobre la flecha roja (eje X)
+                gizmo.Tick(cam, start, true, true, false, true);
+                gizmo.Tick(cam, start + new Vector2(px * 0.5f, 40f), false, true, false, true);   // arrastra en X y algo en Y
+                gizmo.Tick(cam, start, false, false, true, true);
+                Check("gizmo: mover por el eje X", target.position.x > 0.3f && Mathf.Abs(target.position.y) < 1e-3f, $"({target.position})");
+                gizmo.Dispose();
+                Object.DestroyImmediate(target.gameObject);
+                Object.DestroyImmediate(camGo);
+                AccessoryStore.ClearPlaced();
             }
 
             sb.AppendLine(fails == 0 ? "RESULTADO: todo OK" : $"RESULTADO: {fails} FALLOS");

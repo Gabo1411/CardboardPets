@@ -189,7 +189,7 @@ namespace CardboardPets.Viewer
                 GUILayout.Label("<color=#ffd27f>" + status + "</color>", Rich());
 
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) SceneManager.LoadScene("P3_Pintura");
+            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) SceneManager.LoadScene("P3_Personalizar");
             if (GUILayout.Button("◀  Volver")) SceneManager.LoadScene("P1_Recorte");
             GUILayout.EndArea();
         }

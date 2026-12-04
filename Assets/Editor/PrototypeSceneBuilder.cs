@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using CardboardPets.Core;
 using CardboardPets.Painting;
 using CardboardPets.Table;
 using CardboardPets.Viewer;
@@ -19,24 +20,26 @@ namespace CardboardPets.EditorTools
         public static void BuildAll()
         {
             Directory.CreateDirectory(ScenesDir);
-            string p1 = BuildScene("P1_Recorte", typeof(WorkshopController));
-            string p2 = BuildScene("P2_Extrusion", typeof(ExtrusionViewer));
-
-            string p3 = BuildScene("P3_Pintura", typeof(PaintController));
-            string p4 = BuildScene("P4_Mesa", typeof(TableController));
+            string p1 = BuildScene(SceneNames.Recorte, typeof(WorkshopController));
+            string p2 = BuildScene(SceneNames.Extrusion, typeof(ExtrusionViewer));
+            string p3 = BuildScene(SceneNames.Personalizar, typeof(PaintController));
+            string pa = BuildScene(SceneNames.Accesorios, typeof(WorkshopController),
+                                   c => ((WorkshopController)c).accessoryMode = true);
+            string p4 = BuildScene(SceneNames.Mesa, typeof(TableController));
 
             EditorBuildSettings.scenes = new[]
             {
                 new EditorBuildSettingsScene(p1, true),
                 new EditorBuildSettingsScene(p2, true),
                 new EditorBuildSettingsScene(p3, true),
+                new EditorBuildSettingsScene(pa, true),
                 new EditorBuildSettingsScene(p4, true),
             };
             AssetDatabase.SaveAssets();
-            Debug.Log("[CardboardPets] Escenas generadas: " + p1 + ", " + p2 + ", " + p3 + ", " + p4);
+            Debug.Log("[CardboardPets] Escenas generadas: " + p1 + ", " + p2 + ", " + p3 + ", " + pa + ", " + p4);
         }
 
-        static string BuildScene(string sceneName, Type controllerType)
+        static string BuildScene(string sceneName, Type controllerType, Action<Component> configure = null)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -51,7 +54,8 @@ namespace CardboardPets.EditorTools
             light.transform.rotation = Quaternion.Euler(35f, -20f, 0f);
 
             var ctrl = new GameObject("Controller");
-            ctrl.AddComponent(controllerType);
+            var comp = ctrl.AddComponent(controllerType);
+            configure?.Invoke(comp);
 
             string path = $"{ScenesDir}/{sceneName}.unity";
             EditorSceneManager.SaveScene(scene, path);

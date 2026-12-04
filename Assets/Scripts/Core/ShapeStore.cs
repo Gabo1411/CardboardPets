@@ -16,12 +16,14 @@ namespace CardboardPets.Core
         {
             Current = new List<Vector2>(polygon);
             PaintStore.Clear();
+            AccessoryStore.ClearPlaced();
         }
 
         public static void Clear()
         {
             Current = null;
             PaintStore.Clear();
+            AccessoryStore.ClearPlaced();
         }
     }
 

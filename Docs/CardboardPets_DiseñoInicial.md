@@ -15,12 +15,12 @@ Simulador de mascotas virtuales donde el jugador crea criaturas dibujando, recor
 | Alcance | Desarrollador en solitario, proyecto personal/portfolio |
 | Tono | Acogedor y artesanal, con humor absurdo en el comportamiento |
 | Persistencia | Solo guardado local (por ahora) |
-| Cara | Ojos elegibles (pegatinas, recortes...) que funcionan como ojos reales; por defecto *googly eyes* personalizables (color, tamaño, posición) |
+| Cara | Los ojos, bocas y cejas son **accesorios**: piezas de cartón que el jugador recorta en una escena aparte y pega sobre la criatura (por defecto no lleva ninguno) |
 | Cámara de la mesa | Estilo Sims / Animal Crossing (vista elevada con control de cámara) |
 | Rasgos faciales | Ojos, bocas, cejas y otros elementos elegibles |
 | Recorte fallido | No hay "mal recorte" como mecánica; se puede descartar el cartón y empezar de nuevo |
 | Edición posterior | Tras finalizar se puede editar solo la apariencia, no la forma (editar forma: posible futuro) |
-| Elementos faciales | Se pueden dibujar directamente o pegar como recortes de lámina de cartón (con grosor) |
+| Elementos faciales | Se pueden dibujar directamente o pegar como recortes de lámina de cartón (con grosor): los **accesorios** |
 | Pintura | Solo una cara por ahora; posible futuro: dar vuelta a la criatura y pintar el reverso |
 | Movimiento | Como un juguete movido por un niño: saltitos y tambaleo de lado a lado |
 | Escenas | Taller y Mesa de juegos son escenas separadas |
@@ -38,8 +38,9 @@ Simulador de mascotas virtuales donde el jugador crea criaturas dibujando, recor
 
 ## 4. Taller
 - **Dibujo de contorno:** trazo libre con el mouse.
-- **Recorte:** el jugador arrastra unas tijeras siguiendo la línea; la precisión/pulso afecta el borde (imperfección artesanal).
-- **Pintura/decoración:** pincel, colores, texturas, pegatinas sobre la cara visible.
+- **Recorte:** el jugador arrastra un cúter 3D siguiendo la línea (deja una ranura, suelta virutas y la pieza se despega dejando un hueco); la precisión/pulso afecta el borde (imperfección artesanal).
+- **Personalizar a tu criatura (una sola escena):** pestaña *Pintar* (pincel, borrador, rueda de color) y pestaña *Accesorios* (pegar piezas de cartón sobre la criatura y moverlas, girarlas y escalarlas con gizmos de Mover/Rotar/Escalar; la cámara es libre y se centra en el accesorio seleccionado).
+- **Accesorios (escena aparte):** desde la personalización se entra a una escena de taller donde el jugador recorta sus propias piezas con el cúter, a pulso o de forma automática. Al guardarlas quedan en su biblioteca y se pegan desde la pestaña *Accesorios*.
 - **Finalizar:** convierte la pieza en criatura (malla extruida con grosor, borde de cartón corrugado visible).
 - Fuera de alcance v1: pliegues, piezas ensambladas, volumen real.
 
@@ -50,6 +51,7 @@ Simulador de mascotas virtuales donde el jugador crea criaturas dibujando, recor
   - Rasgos derivados de la forma dibujada (proporciones, puntas, redondez → estilo de movimiento).
   - Rasgos elegidos por el jugador al finalizar (nombre, gustos, voz...).
   - Relaciones entre criaturas (amistad, rivalidad...) que generan anécdotas.
+- **Cursor:** un pompón blanco (en la mesa); se agranda al pasar sobre una criatura y se aplasta al agarrarla. La criatura se levanta desde su punto más alto y cuelga del cursor.
 - **Interacción del jugador:** tocar y levantar criaturas, dar objetos, decorar la mesa, responder a eventos.
 
 ## 6. Progresión (mixta)

@@ -12,6 +12,7 @@ namespace CardboardPets.Core
         public float Thickness = 0.25f;
         public bool HasPosition;         // false = recién llegada del taller (aparece en el centro con humo)
         public Vector3 Position;
+        public List<PlacedAccessory> Accessories = new List<PlacedAccessory>();   // en el espacio de la criatura (tamaño StandardSize)
     }
 
     /// <summary>Colección de criaturas finalizadas que vive entre escenas.</summary>

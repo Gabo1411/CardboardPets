@@ -40,7 +40,8 @@ namespace CardboardPets.Table
 
         // agarrar
         CreatureActor held;
-        Vector2 grabOffset;
+        GameCursor cursor;
+        bool CursorOverCreature;          // para animar el cursor
 
         Rect panelRect;
         string status = "";
@@ -60,6 +61,9 @@ namespace CardboardPets.Table
 
             // Sala de estar con sol entrando por la ventana (configura también la luz y el ambiente).
             RoomBuilder.Build(transform, FindFirstObjectByType<Light>());
+
+            cursor = new GameCursor();
+            cursor.Hide();
 
             plainMat = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(512, 11));
             edgeMat = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
@@ -187,7 +191,11 @@ namespace CardboardPets.Table
             }
         }
 
-        void OnDestroy() { SavePositions(); }
+        void OnDestroy()
+        {
+            SavePositions();
+            if (cursor != null) cursor.Destroy();
+        }
 
         // ITableContext
         public Vector2 PickWanderTarget(CreatureActor who)
@@ -312,6 +320,7 @@ namespace CardboardPets.Table
                     under = hit.collider.GetComponentInParent<CreatureActor>();
 
                 foreach (var a in actors) if (a != null) a.Hovered = a == under;
+                CursorOverCreature = under != null;
 
                 if (under != null && Input.GetMouseButtonDown(0) &&
                     under.CurrentMode != CreatureActor.Mode.Spawning)
@@ -319,15 +328,15 @@ namespace CardboardPets.Table
                     held = under;
                     held.Hovered = false;
                     held.Grab(holdLift);
-                    Vector2 planeHit = RayToHoldPlane(ray);
-                    grabOffset = held.Ground - planeHit;
                 }
                 return;
             }
 
+            CursorOverCreature = true;
             if (Input.GetMouseButton(0))
             {
-                held.SetHeldTarget(RayToHoldPlane(ray) + grabOffset);
+                // Se agarra por el punto más alto: ese punto sigue al cursor y la criatura cuelga debajo.
+                held.SetHeldTarget(held.GroundForTop(RayToHoldPlane(ray, held)));
             }
             else
             {
@@ -347,15 +356,17 @@ namespace CardboardPets.Table
             }
         }
 
-        Vector2 RayToHoldPlane(Ray ray)
+        /// <summary>Punto (X,Z) del rayo del cursor sobre el plano a la altura del punto más alto de la criatura sostenida.</summary>
+        Vector2 RayToHoldPlane(Ray ray, CreatureActor who)
         {
-            var plane = new Plane(Vector3.up, new Vector3(0f, SurfaceY + holdLift, 0f));
+            float height = SurfaceY + holdLift + who.TopHeight;
+            var plane = new Plane(Vector3.up, new Vector3(0f, height, 0f));
             if (plane.Raycast(ray, out float enter))
             {
                 Vector3 p = ray.GetPoint(enter);
                 return new Vector2(p.x, p.z);
             }
-            return held != null ? held.Ground : Vector2.zero;
+            return who.Ground;
         }
 
         // ------------------------------------------------------------------ UI
@@ -410,6 +421,9 @@ namespace CardboardPets.Table
                 SceneManager.LoadScene("P1_Recorte");
             }
             GUILayout.EndArea();
+
+            // El cursor se dibuja el último para quedar sobre todo.
+            cursor.Draw(CursorOverCreature && held == null, held != null);
         }
     }
 }

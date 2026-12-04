@@ -14,6 +14,10 @@ namespace CardboardPets.Workshop
         enum State { Draw, Cut, Done }
 
         // ---- Parámetros (ajustables desde el panel o el inspector)
+        [Header("Modo")]
+        [Tooltip("Escena de accesorios: el recorte no es la criatura sino una pieza para pegarle.")]
+        public bool accessoryMode;
+
         [Header("Hoja de cartón (mundo)")]
         public Vector2 sheetSize = new Vector2(15f, 9f);
 
@@ -42,9 +46,12 @@ namespace CardboardPets.Workshop
         readonly List<Vector2> trail = new List<Vector2>();
         List<Vector2> cutPolygon;
 
-        LineRenderer strokeLine, trailLine;
-        Scissors scissors;
-        GameObject sheetObj, pieceObj, shadowObj;
+        LineRenderer strokeLine, trailLine, trailFiber, trailCore;
+        CardKnife knife;
+        GameObject sheetObj, pieceObj, holeObj;
+        float pieceT = 1f;                                // 0..1: la pieza se despega y se aparta del hueco
+        float bladeMoved;                                 // avance de la hoja en el último cuadro
+        static readonly Vector2 PieceOffset = new Vector2(0.9f, -0.6f);
         Material cardboardFace, cardboardEdge, lineMat;
 
         bool drawing, cutting;
@@ -91,14 +98,17 @@ namespace CardboardPets.Workshop
 
             BuildSheet(face);
             strokeLine = MakeLine("Stroke", new Color(0.18f, 0.12f, 0.1f), 0.07f, -0.3f);
-            trailLine = MakeLine("CutTrail", new Color(1f, 0.95f, 0.8f), 0.05f, -0.35f);
-            scissors = new Scissors(transform, -0.5f);
+            // El corte se ve como una ranura: fibras claras en los bordes, surco oscuro y fondo negro.
+            trailFiber = MakeLine("CutFiber", new Color(0.98f, 0.84f, 0.60f, 0.75f), 0.17f, -0.33f);
+            trailLine = MakeLine("CutTrail", new Color(0.17f, 0.10f, 0.05f), 0.08f, -0.35f);
+            trailCore = MakeLine("CutCore", new Color(0.03f, 0.02f, 0.01f), 0.032f, -0.37f);
+            knife = new CardKnife(transform);
 
             // Si volvemos desde otra escena con una figura ya recortada, se muestra de nuevo lista.
-            if (ShapeStore.HasShape)
+            if (!accessoryMode && ShapeStore.HasShape)
             {
                 cutPolygon = new List<Vector2>(ShapeStore.Current);
-                SpawnPiece(cutPolygon);
+                SpawnPiece(cutPolygon, false);
                 precision = -1f;
                 state = State.Done;
             }
@@ -114,8 +124,19 @@ namespace CardboardPets.Workshop
             var mat = CardboardTextures.LitMaterial(faceTexture);
             mat.mainTextureScale = new Vector2(sheetSize.x / 6f, sheetSize.y / 6f);
             sheetObj.GetComponent<Renderer>().sharedMaterial = mat;
-            sheetObj.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.TwoSided;
-            sheetObj.GetComponent<Renderer>().receiveShadows = false;   // evita auto-sombra (sale sobre el escritorio)
+            // La hoja no proyecta sombra real (se auto-sombrearía); recibe la del cúter y la pieza.
+            sheetObj.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // Sombra suave de la hoja sobre el escritorio.
+            var drop = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            drop.name = "SheetShadow";
+            Destroy(drop.GetComponent<Collider>());
+            drop.transform.position = new Vector3(0.2f, -0.24f, 1.0f);
+            drop.transform.localScale = new Vector3(sheetSize.x * 1.01f, sheetSize.y * 1.01f, 1f);
+            var dr = drop.GetComponent<Renderer>();
+            dr.sharedMaterial = CardboardTextures.UnlitMaterial(new Color(0f, 0f, 0f, 0.38f));
+            dr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            dr.receiveShadows = false;
         }
 
         LineRenderer MakeLine(string lineName, Color color, float width, float z)
@@ -166,6 +187,31 @@ namespace CardboardPets.Workshop
                 case State.Draw: UpdateDraw(); break;
                 case State.Cut: UpdateCut(); break;
             }
+            if (state != State.Cut) UpdateKnife(Vector2.zero);
+            AnimatePiece();
+            SyncTrail();
+        }
+
+        void OnDestroy() { Cursor.visible = true; }
+
+        /// <summary>Las líneas de fibra y de fondo copian el recorrido de la ranura.</summary>
+        void SyncTrail()
+        {
+            if (trailFiber.positionCount == trailLine.positionCount) return;
+            int n = trailLine.positionCount;
+            var pts = new Vector3[n];
+            trailLine.GetPositions(pts);
+            trailFiber.positionCount = trailCore.positionCount = n;
+            trailFiber.SetPositions(pts);
+            trailCore.SetPositions(pts);
+        }
+
+        void AnimatePiece()
+        {
+            if (pieceObj == null) return;
+            pieceT = Mathf.MoveTowards(pieceT, 1f, Time.deltaTime / 0.55f);
+            float e = 1f - Mathf.Pow(1f - pieceT, 3f);
+            pieceObj.transform.position = new Vector3(PieceOffset.x * e, PieceOffset.y * e, -0.1f - 0.3f * e);
         }
 
         // ------------------------------------------------------------------ Dibujo
@@ -280,6 +326,7 @@ namespace CardboardPets.Workshop
                 bladePos = Vector2.Lerp(bladePos, target, 1f - Mathf.Exp(-followSharpness * Time.deltaTime));
 
                 Vector2 delta = bladePos - prev;
+                bladeMoved = delta.magnitude;
                 if (delta.sqrMagnitude > 1e-8f) bladeDir = Vector2.Lerp(bladeDir, delta.normalized, 0.4f).normalized;
 
                 if (Vector2.Distance(trail[trail.Count - 1], bladePos) >= trailSpacing)
@@ -301,20 +348,21 @@ namespace CardboardPets.Workshop
             {
                 cutting = false;
             }
+            if (!cutting) bladeMoved = 0f;
 
-            UpdateBlades(raw);
+            UpdateKnife(raw);
         }
 
-        void UpdateBlades(Vector2 mouse)
+        void UpdateKnife(Vector2 mouse)
         {
             bool show = state == State.Cut;
-            scissors.SetVisible(show);
+            knife.SetVisible(show);
+            // Con el cúter a la vista se oculta el cursor del sistema (salvo sobre el panel).
+            Cursor.visible = !(show && !PointerOverPanel());
             if (!show) return;
 
             Vector2 pos = cutting ? bladePos : mouse;
-            // Mientras corta, "tijeretean": se abren y cierran según lo recortado; en reposo quedan abiertas.
-            float open = cutting ? 4f + 13f * (0.5f + 0.5f * Mathf.Sin(cutDistance * 9f)) : 17f;
-            scissors.Place(pos, bladeDir, open);
+            knife.Place(pos, bladeDir, cutting, bladeMoved > 0.004f, Time.deltaTime);
         }
 
         static Vector2 Rotate(Vector2 v, float degrees)
@@ -354,33 +402,36 @@ namespace CardboardPets.Workshop
             precision = Mathf.Clamp01(1f - mean / 0.3f) * 100f;
 
             cutPolygon = poly;
-            ShapeStore.Set(poly);
+            if (!accessoryMode) ShapeStore.Set(poly);
             SpawnPiece(poly);
             state = State.Done;
             message = "";
         }
 
-        void SpawnPiece(List<Vector2> poly)
+        void SpawnPiece(List<Vector2> poly, bool animate = true)
         {
             DestroyPiece();
 
-            shadowObj = new GameObject("PieceShadow");
-            shadowObj.AddComponent<MeshFilter>().sharedMesh = CardboardMeshBuilder.BuildFlat(poly);
-            var sr = shadowObj.AddComponent<MeshRenderer>();
-            sr.sharedMaterial = CardboardTextures.UnlitMaterial(new Color(0, 0, 0, 0.35f));
-            shadowObj.transform.position = new Vector3(0.14f, -0.14f, 0.3f);
+            // Hueco que queda en el cartón: se ve el escritorio oscuro por debajo.
+            holeObj = new GameObject("CutHole");
+            holeObj.AddComponent<MeshFilter>().sharedMesh = CardboardMeshBuilder.BuildFlat(poly);
+            var hr = holeObj.AddComponent<MeshRenderer>();
+            hr.sharedMaterial = CardboardTextures.UnlitMaterial(new Color(0.03f, 0.06f, 0.05f, 0.96f));
+            hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            holeObj.transform.position = new Vector3(0f, 0f, 0.42f);
 
             pieceObj = new GameObject("CutPiece");
             pieceObj.AddComponent<MeshFilter>().sharedMesh =
                 CardboardMeshBuilder.Build(poly, pieceThickness, 0.4f);
             pieceObj.AddComponent<MeshRenderer>().sharedMaterials = new[] { cardboardFace, cardboardEdge, cardboardFace };
-            pieceObj.transform.position = new Vector3(0, 0, -0.1f);
+            pieceT = animate ? 0f : 1f;
+            AnimatePiece();
         }
 
         void DestroyPiece()
         {
             if (pieceObj != null) Destroy(pieceObj);
-            if (shadowObj != null) Destroy(shadowObj);
+            if (holeObj != null) Destroy(holeObj);
         }
 
         void Discard()
@@ -397,10 +448,19 @@ namespace CardboardPets.Workshop
             trailLine.positionCount = 0;
             state = State.Draw;
             message = "Cartón descartado. Podés dibujar de nuevo.";
-            ShapeStore.Clear();
+            if (!accessoryMode) ShapeStore.Clear();
         }
 
         // ------------------------------------------------------------------ UI (IMGUI)
+
+        void SaveAccessory(bool goBack)
+        {
+            if (cutPolygon == null) return;
+            var data = AccessoryStore.Add(cutPolygon);
+            if (goBack) { SceneManager.LoadScene(SceneNames.Personalizar); return; }
+            Discard();
+            message = $"«{data.Name}» guardado. Podés recortar otro.";
+        }
 
         void OnGUI()
         {
@@ -408,23 +468,24 @@ namespace CardboardPets.Workshop
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             panelRect = new Rect(10, 10, 320, 450);
 
-            UiTheme.Panel(panelRect, "Taller · Dibujo y recorte");
+            UiTheme.Panel(panelRect, accessoryMode ? "Accesorios · Recorta una pieza" : "Taller · Dibujo y recorte");
             GUILayout.BeginArea(new Rect(panelRect.x + 12, panelRect.y + 36, panelRect.width - 24, panelRect.height - 46));
 
+            string what = accessoryMode ? "el accesorio" : "tu criatura";
             switch (state)
             {
                 case State.Draw:
-                    GUILayout.Label("1) Dibujá el contorno de tu criatura con el mouse (mantené click)...");
+                    GUILayout.Label($"1) Dibujá el contorno de {what} con el mouse (mantené click)...");
                     GUILayout.Label("...o elegí una forma predeterminada para recortar:");
                     int pick = GUILayout.SelectionGrid(-1, PresetNames, 3);
                     if (pick >= 0) UsePreset(pick + 1);
                     break;
                 case State.Cut:
-                    GUILayout.Label("2) Hacé click cerca del inicio de la línea y arrastrá las tijeras siguiendo el trazo hasta cerrar la forma.");
+                    GUILayout.Label("2) Hacé click cerca del inicio de la línea y arrastrá el cúter siguiendo el trazo hasta cerrar la forma.");
                     GUILayout.Label($"Progreso: {Mathf.Clamp01(cutDistance / Mathf.Max(contourLength, 0.01f)) * 100f:0}%");
                     break;
                 case State.Done:
-                    GUILayout.Label("3) ¡Recorte listo!");
+                    GUILayout.Label(accessoryMode ? "3) ¡Pieza lista!" : "3) ¡Recorte listo!");
                     GUILayout.Label($"Puntos del polígono: {cutPolygon.Count}");
                     GUILayout.Label($"Área: {Mathf.Abs(PolygonUtils.SignedArea(cutPolygon)):0.00} u²");
                     if (precision >= 0f) GUILayout.Label($"Precisión del corte: {precision:0}%");
@@ -432,7 +493,7 @@ namespace CardboardPets.Workshop
             }
 
             GUILayout.Space(6);
-            GUILayout.Label($"Asistencia de la tijera: {assist:0.00}  (0 = a pulso, 1 = automático)");
+            GUILayout.Label($"Asistencia del cúter: {assist:0.00}  (0 = a pulso, 1 = automático)");
             assist = GUILayout.HorizontalSlider(assist, 0f, 1f);
 
             if (!string.IsNullOrEmpty(message))
@@ -444,8 +505,18 @@ namespace CardboardPets.Workshop
             GUILayout.FlexibleSpace();
             if (state == State.Cut && GUILayout.Button("Corte automático (saltar el recorte a mano)")) AutoCut();
             if (state != State.Draw && GUILayout.Button("Descartar cartón y empezar de nuevo")) Discard();
-            if (state == State.Done && GUILayout.Button("Siguiente  ▶", GUILayout.Height(34)))
-                SceneManager.LoadScene("P2_Extrusion");
+
+            if (accessoryMode)
+            {
+                if (state == State.Done)
+                {
+                    if (GUILayout.Button("Guardar y recortar otro")) SaveAccessory(false);
+                    if (GUILayout.Button("Guardar y volver  ▶", GUILayout.Height(34))) SaveAccessory(true);
+                }
+                if (GUILayout.Button("◀  Volver sin guardar")) SceneManager.LoadScene(SceneNames.Personalizar);
+            }
+            else if (state == State.Done && GUILayout.Button("Siguiente  ▶", GUILayout.Height(34)))
+                SceneManager.LoadScene(SceneNames.Extrusion);
             GUILayout.EndArea();
         }
 

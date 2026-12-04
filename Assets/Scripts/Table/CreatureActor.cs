@@ -59,6 +59,9 @@ namespace CardboardPets.Table
         bool singleHop;
 
         // dinámica
+        // punto más alto de la silueta: de ahí se "cuelga" la criatura al agarrarla
+        Vector2 topLocal;
+        float heldBlend;
         float squash = 1f, landSquash, roll, yawTurn, hoverScale = 1f, vy;
         Vector2 gVel, heldTarget;
         float lVel, heldLift, rollVel, yawVel;
@@ -88,6 +91,16 @@ namespace CardboardPets.Table
             var box = gameObject.AddComponent<BoxCollider>();
             box.size = new Vector3(WorldWidth, WorldHeight, 0.5f);
             box.center = new Vector3(b.center.x * scale, (b.yMin + b.height * 0.5f) * scale, 0f);
+
+            // Punto más alto de la silueta (promedio en X de los vértices de la cima).
+            float maxY = float.MinValue;
+            foreach (var pt in poly) maxY = Mathf.Max(maxY, pt.y);
+            float sumX = 0f; int cnt = 0;
+            foreach (var pt in poly) if (pt.y >= maxY - 0.05f * b.height) { sumX += pt.x; cnt++; }
+            topLocal = new Vector2(cnt > 0 ? sumX / cnt : 0f, maxY);
+
+            // Accesorios pegados (hijos de lo visible, así se aplastan y se mueven con la criatura).
+            foreach (var pa in data.Accessories) AccessoryView.Create(pa, visual, false);
 
             BuildRing();
 
@@ -184,6 +197,15 @@ namespace CardboardPets.Table
         }
 
         public void SetHeldTarget(Vector2 ground) { heldTarget = ground; }
+
+        /// <summary>Altura (mundo) del punto más alto sobre la base de la criatura.</summary>
+        public float TopHeight => topLocal.y * worldScale;
+
+        /// <summary>
+        /// Dónde debe quedar la criatura en la mesa para que su punto más alto esté bajo el cursor
+        /// (planeHit = punto del rayo del cursor sobre el plano a la altura de ese punto).
+        /// </summary>
+        public Vector2 GroundForTop(Vector2 planeHit) => planeHit - CameraRight() * (topLocal.x * worldScale);
 
         /// <summary>Suelta la criatura: cae con gravedad y rebota un poco.</summary>
         public void Drop()
@@ -311,7 +333,7 @@ namespace CardboardPets.Table
             Ground = Vector2.SmoothDamp(Ground, heldTarget, ref gVel, 0.07f, Mathf.Infinity, dt);
             Lift = Mathf.SmoothDamp(Lift, heldLift, ref lVel, 0.14f, Mathf.Infinity, dt);
 
-            float swing = Mathf.Clamp(-Vector2.Dot(gVel, CameraRight()) * 4f, -28f, 28f);
+            float swing = Mathf.Clamp(-Vector2.Dot(gVel, CameraRight()) * 4f, -28f, 28f) + 2.5f * Mathf.Sin(time * 3.4f);
             roll = Mathf.SmoothDamp(roll, swing, ref rollVel, 0.1f, Mathf.Infinity, dt);
             squash = Mathf.Lerp(squash, 1.06f + 0.02f * Mathf.Sin(time * 10f), 10f * dt);
             landSquash = 0f;
@@ -359,7 +381,13 @@ namespace CardboardPets.Table
             float sy = Mathf.Max(0.3f, squash * (1f - landSquash));
             float sx = 1f / Mathf.Sqrt(sy);
             visual.localScale = new Vector3(sx * s, sy * s, s);
-            visual.localRotation = Quaternion.Euler(0f, 0f, roll);
+            // Agarrada, la criatura cuelga de su punto más alto: el balanceo gira alrededor de ese punto.
+            float hb = CurrentMode == Mode.Held ? 1f : 0f;
+            heldBlend = dt > 0f ? Mathf.MoveTowards(heldBlend, hb, dt * 7f) : hb;
+            Quaternion rot = Quaternion.Euler(0f, 0f, roll);
+            Vector3 pivot = new Vector3(topLocal.x * sx * s, topLocal.y * sy * s, 0f) * heldBlend;
+            visual.localRotation = rot;
+            visual.localPosition = pivot - rot * pivot;
 
             transform.position = new Vector3(Ground.x, ctx.SurfaceY + Lift, Ground.y);
             float yaw = (FaceCamera ? ctx.CameraYaw : 0f) + yawTurn;

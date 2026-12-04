@@ -14,6 +14,7 @@ namespace CardboardPets.Painting
     public class PaintController : MonoBehaviour
     {
         enum Tool { Brush, Eraser }
+        enum Tab { Paint, Accessories }
 
         [Header("Pieza")]
         public float creatureSize = 4f;
@@ -37,6 +38,8 @@ namespace CardboardPets.Painting
         PaintCanvas canvas;
         ColorWheel wheel;
         LineRenderer cursorRing;
+        AccessoryEditor accessories;
+        Tab tab = Tab.Paint;
 
         List<Vector2> source;
         Rect sourceBounds;
@@ -152,6 +155,28 @@ namespace CardboardPets.Painting
 
             creature.GetComponent<MeshRenderer>().sharedMaterials = new[] { paintMat, edgeMat, plainMat };
             status = index == 0 ? "" : "Silueta de prueba (no se guarda para el taller).";
+
+            // Los accesorios viven pegados a esta criatura: si la silueta cambia por una de prueba, se descartan.
+            if (index != 0) AccessoryStore.ClearPlaced();
+            RecreateAccessories();
+        }
+
+        void RecreateAccessories()
+        {
+            if (accessories != null) accessories.Dispose();
+            accessories = new AccessoryEditor(cam, creature.transform, creatureSize, sourceBounds.height, Thickness);
+            accessories.BeforeLeave = SaveToStore;
+            if (tab == Tab.Accessories) accessories.Enter(yaw, pitch, dist);
+        }
+
+        void SetTab(Tab t)
+        {
+            if (t == tab) return;
+            if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
+            holding = false;
+            if (t == Tab.Accessories) accessories.Enter(yaw, pitch, dist);
+            else { accessories.SyncAll(); accessories.Exit(); }
+            tab = t;
         }
 
         void SaveToStore()
@@ -202,6 +227,12 @@ namespace CardboardPets.Painting
         {
             if (canvas == null) return;
             if (previewing) { UpdatePreview(); return; }
+            if (tab == Tab.Accessories)
+            {
+                cursorRing.enabled = false;
+                accessories.Tick(PointerOverPanel(), Time.deltaTime);
+                return;
+            }
             HandleShortcuts();
             UpdateCamera();
 
@@ -303,10 +334,19 @@ namespace CardboardPets.Painting
             if (previewing) { DrawPreviewUI(s); return; }
             panelRect = new Rect(10, 10, 330, Mathf.Min(690f, Screen.height / s - 20f));
 
-            UiTheme.Panel(panelRect, "Taller · Pintura");
+            UiTheme.Panel(panelRect, "Personalizar a tu criatura");
             GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 34, panelRect.width - 20, panelRect.height - 42));
             panelScroll = GUILayout.BeginScrollView(panelScroll);
 
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Toggle(tab == Tab.Paint, "Pintar", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Paint);
+            if (GUILayout.Toggle(tab == Tab.Accessories, "Accesorios", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Accessories);
+            GUILayout.EndHorizontal();
+            GUILayout.Space(4);
+
+            if (tab == Tab.Accessories) accessories.DrawPanel();
+            else
+            {
             GUILayout.BeginHorizontal();
             if (GUILayout.Toggle(tool == Tool.Brush, "Pincel (B)", GUI.skin.button)) tool = Tool.Brush;
             if (GUILayout.Toggle(tool == Tool.Eraser, "Borrador (E)", GUI.skin.button)) tool = Tool.Eraser;
@@ -354,8 +394,11 @@ namespace CardboardPets.Painting
 
             GUILayout.Space(6);
             if (GUILayout.Button("Exportar textura PNG")) Export();
+            }
+
+            GUILayout.Space(8);
             if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) StartPreview();
-            if (GUILayout.Button("◀  Volver")) { SaveToStore(); SceneManager.LoadScene("P2_Extrusion"); }
+            if (GUILayout.Button("◀  Volver")) { SaveToStore(); accessories.SyncAll(); SceneManager.LoadScene(SceneNames.Extrusion); }
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
@@ -373,6 +416,8 @@ namespace CardboardPets.Painting
             if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
             holding = false;
             cursorRing.enabled = false;
+            accessories.SyncAll();
+            accessories.Exit();
             previewing = true;
             previewT = 0f;
             if (string.IsNullOrWhiteSpace(creatureName)) creatureName = CreatureStore.NextDefaultName();
@@ -423,9 +468,20 @@ namespace CardboardPets.Painting
             var normalized = PolygonUtils.NormalizeToBase(source, CreatureStore.StandardSize);
             var face = Instantiate(canvas.Texture);
             face.name = "CreatureFace";
-            CreatureStore.Add(normalized, face, Viewer.ExtrusionViewer.DefaultThickness, creatureName);
+            var data = CreatureStore.Add(normalized, face, Viewer.ExtrusionViewer.DefaultThickness, creatureName);
+
+            // Los accesorios viajan a la mesa; la criatura de la mesa mide StandardSize y esta, creatureSize.
+            accessories.SyncAll();
+            float k = CreatureStore.StandardSize / creatureSize;
+            foreach (var pa in AccessoryStore.Placed)
+            {
+                var c = pa.Clone();
+                c.Position *= k;
+                c.Scale *= k;
+                data.Accessories.Add(c);
+            }
             SaveToStore();
-            SceneManager.LoadScene("P4_Mesa");
+            SceneManager.LoadScene(SceneNames.Mesa);
         }
 
         static float Slider(string label, float value, float min, float max)
