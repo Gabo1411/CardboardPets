@@ -41,6 +41,18 @@ namespace CardboardPets.Table
 
         float time, idleTimer, spawnT, popScale = 1f;
 
+        // anillo naranja bajo la criatura al pasar el cursor ("se puede agarrar")
+        static Texture2D ringTex;
+        GameObject ring;
+        Material ringMat;
+        float ringAlpha, ringRadius;
+
+        /// <summary>0..1: visibilidad del nombre sobre la criatura (aparece suavemente al pasar el cursor).</summary>
+        public float NameAlpha { get; private set; }
+        /// <summary>Punto del mundo sobre la cabeza, donde se ancla la etiqueta del nombre.</summary>
+        public Vector3 NameAnchor => transform.position + Vector3.up * (WorldHeight * Mathf.Max(0.6f, squash) * hoverScale * popScale + 0.35f);
+        public static readonly Color HoverColor = new Color(1f, 0.55f, 0.08f);
+
         // salto
         Vector2 hopFrom, hopTo, hopTarget, hopDir;
         float hopP, hopDuration, hopLength, hopHeight, tilt, rollSign = 1f;
@@ -77,6 +89,8 @@ namespace CardboardPets.Table
             box.size = new Vector3(WorldWidth, WorldHeight, 0.5f);
             box.center = new Vector3(b.center.x * scale, (b.yMin + b.height * 0.5f) * scale, 0f);
 
+            BuildRing();
+
             // "Personalidad" mínima derivada de la forma y un poco de azar.
             float m = Mathf.Max(WorldWidth, WorldHeight);
             float speed = Random.Range(0.85f, 1.15f);
@@ -88,8 +102,44 @@ namespace CardboardPets.Table
             rollSign = Random.value < 0.5f ? -1f : 1f;
         }
 
+        void BuildRing()
+        {
+            if (ringTex == null) ringTex = Scenery.CreateRing(128, 0.80f, 0.97f);
+            ring = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            ring.name = "HoverRing";
+            Scenery.Kill(ring.GetComponent<Collider>());
+            ring.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            var rend = ring.GetComponent<Renderer>();
+            ringMat = new Material(Shader.Find("Sprites/Default")) { mainTexture = ringTex, color = new Color(HoverColor.r, HoverColor.g, HoverColor.b, 0f) };
+            rend.sharedMaterial = ringMat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+            ringRadius = Mathf.Max(WorldWidth * 0.5f * 1.1f, 0.45f) + 0.12f;
+            ring.SetActive(false);
+        }
+
+        void UpdateRing(float dt)
+        {
+            float nameTarget = (Hovered || CurrentMode == Mode.Held) && CurrentMode != Mode.Spawning ? 1f : 0f;
+            NameAlpha = dt > 0f ? Mathf.MoveTowards(NameAlpha, nameTarget, dt * 4.5f) : nameTarget;
+
+            float target = (Hovered && CurrentMode != Mode.Held && CurrentMode != Mode.Spawning) ? 1f : 0f;
+            ringAlpha = dt > 0f ? Mathf.MoveTowards(ringAlpha, target, dt * 7f) : target;
+            bool show = ringAlpha > 0.01f;
+            if (ring.activeSelf != show) ring.SetActive(show);
+            if (!show) return;
+
+            float pulse = 1f + 0.05f * Mathf.Sin(time * 5f);
+            float r = ringRadius * pulse * Mathf.Lerp(0.85f, 1f, ringAlpha);
+            ring.transform.position = new Vector3(Ground.x, ctx.SurfaceY + 0.035f, Ground.y);
+            ring.transform.localScale = new Vector3(r * 2f, r * 2f, 1f);
+            ringMat.color = new Color(HoverColor.r, HoverColor.g, HoverColor.b, ringAlpha);
+        }
+
         void OnDestroy()
         {
+            if (ring != null) Scenery.Kill(ring);
+            if (ringMat != null) Scenery.Kill(ringMat);
             if (mesh != null) { if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh); }
             if (frontMat != null && Data != null && Data.Face != null)
             {
@@ -314,6 +364,8 @@ namespace CardboardPets.Table
             transform.position = new Vector3(Ground.x, ctx.SurfaceY + Lift, Ground.y);
             float yaw = (FaceCamera ? ctx.CameraYaw : 0f) + yawTurn;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            UpdateRing(dt);
         }
     }
 }

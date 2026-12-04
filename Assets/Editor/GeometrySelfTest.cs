@@ -206,8 +206,20 @@ namespace CardboardPets.EditorTools
                 Check("criatura: levantada", actor.Lift > 1.2f && Vector2.Distance(actor.Ground, new Vector2(2f, 1f)) < 0.1f,
                       $"(lift={actor.Lift:0.00})");
                 actor.Drop();
-                for (int i = 0; i < 240; i++) actor.Tick(1f / 60f);
-                Check("criatura: cae y se asienta", actor.Lift < 0.01f && actor.CurrentMode != CreatureActor.Mode.Falling);
+                // Se detiene en cuanto aterriza (después puede empezar otro salto al azar).
+                for (int i = 0; i < 240 && actor.CurrentMode == CreatureActor.Mode.Falling; i++) actor.Tick(1f / 60f);
+                Check("criatura: cae y se asienta", actor.Lift < 0.01f && actor.CurrentMode == CreatureActor.Mode.Idle,
+                      $"(modo={actor.CurrentMode}, lift={actor.Lift:0.000})");
+
+                // Nombre: aparece con transición al pasar el cursor y se desvanece al salir
+                actor.Hovered = true;
+                for (int i = 0; i < 6; i++) actor.Tick(1f / 60f);
+                float mid = actor.NameAlpha;
+                for (int i = 0; i < 60; i++) actor.Tick(1f / 60f);
+                Check("criatura: nombre aparece suave", mid > 0f && mid < 0.5f && actor.NameAlpha > 0.99f, $"(a los 0.1 s={mid:0.00})");
+                actor.Hovered = false;
+                for (int i = 0; i < 60; i++) actor.Tick(1f / 60f);
+                Check("criatura: nombre se desvanece", actor.NameAlpha < 0.01f);
 
                 Object.DestroyImmediate(go);
                 Object.DestroyImmediate(plain);

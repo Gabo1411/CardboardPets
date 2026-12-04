@@ -13,8 +13,9 @@ namespace CardboardPets.Table
     public class TableController : MonoBehaviour, ITableContext
     {
         [Header("Mesa")]
-        public Vector2 tableSize = new Vector2(14f, 9.5f);
-        public Vector2 matSize = new Vector2(12.4f, 8.2f);
+        // No serializados: así un cambio de tamaño aquí no queda tapado por valores viejos guardados en la escena.
+        [System.NonSerialized] public Vector2 tableSize = new Vector2(16.5f, 11.2f);
+        [System.NonSerialized] public Vector2 matSize = new Vector2(14.8f, 9.8f);
         public float tableHeight = 2f;
 
         [Header("Criaturas")]
@@ -34,8 +35,8 @@ namespace CardboardPets.Table
 
         // cámara
         Vector3 camTarget, sTarget;
-        float camYaw, camPitch = 48f, camDist = 16f;
-        float sYaw, sPitch = 48f, sDist = 16f;
+        float camYaw, camPitch = 48f, camDist = 17.5f;
+        float sYaw, sPitch = 48f, sDist = 17.5f;
 
         // agarrar
         CreatureActor held;
@@ -55,19 +56,10 @@ namespace CardboardPets.Table
             cam.orthographic = false;
             cam.fieldOfView = 35f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.17f, 0.15f, 0.14f);
+            cam.backgroundColor = new Color(0.82f, 0.74f, 0.64f);
 
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.5f, 0.47f, 0.45f);
-            var light = FindFirstObjectByType<Light>();
-            if (light != null)
-            {
-                light.type = LightType.Directional;
-                light.intensity = 1.15f;
-                light.shadows = LightShadows.Soft;
-                light.shadowStrength = 0.8f;
-                light.transform.rotation = Quaternion.Euler(52f, -30f, 0f);
-            }
+            // Sala de estar con sol entrando por la ventana (configura también la luz y el ambiente).
+            RoomBuilder.Build(transform, FindFirstObjectByType<Light>());
 
             plainMat = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(512, 11));
             edgeMat = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
@@ -85,14 +77,6 @@ namespace CardboardPets.Table
         {
             var wood = CardboardTextures.LitMaterial(CardboardTextures.CreateWood(), 0.15f);
             wood.mainTextureScale = new Vector2(4f, 3f);
-
-            // Suelo
-            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            floor.name = "Floor";
-            Destroy(floor.GetComponent<Collider>());
-            floor.transform.localScale = new Vector3(8f, 1f, 8f);
-            floor.GetComponent<Renderer>().sharedMaterial =
-                new Material(Shader.Find("Standard")) { color = new Color(0.30f, 0.26f, 0.24f) };
 
             // Tablero
             var top = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -282,7 +266,7 @@ namespace CardboardPets.Table
                     camYaw += Input.GetAxis("Mouse X") * 3f;
                     camPitch = Mathf.Clamp(camPitch - Input.GetAxis("Mouse Y") * 3f, 20f, 78f);
                 }
-                camDist = Mathf.Clamp(camDist - Input.mouseScrollDelta.y * 1.2f, 6f, 26f);
+                camDist = Mathf.Clamp(camDist - Input.mouseScrollDelta.y * 1.2f, 6f, 18f);
 
                 if (Input.GetMouseButton(2))
                     Pan(-Input.GetAxis("Mouse X") * camDist * 0.05f, -Input.GetAxis("Mouse Y") * camDist * 0.05f);
@@ -376,14 +360,38 @@ namespace CardboardPets.Table
 
         // ------------------------------------------------------------------ UI
 
+        /// <summary>Nombre flotante sobre la criatura señalada, con fundido suave.</summary>
+        void DrawNameTags(float s)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var style = UiTheme.Tag;
+            Color prev = GUI.color;
+            foreach (var a in actors)
+            {
+                if (a == null || a.NameAlpha <= 0.01f) continue;
+                Vector3 sp = cam.WorldToScreenPoint(a.NameAnchor);
+                if (sp.z <= 0f) continue;
+
+                float t = a.NameAlpha * a.NameAlpha * (3f - 2f * a.NameAlpha);          // suavizado
+                Vector2 size = style.CalcSize(new GUIContent(a.Data.Name));
+                size.y += 6f;
+                float x = sp.x / s;
+                float y = (Screen.height - sp.y) / s - size.y + (1f - t) * 10f;          // sube al aparecer
+                GUI.color = new Color(1f, 1f, 1f, t);
+                GUI.Label(new Rect(x - size.x * 0.5f, y, size.x, size.y), a.Data.Name, style);
+            }
+            GUI.color = prev;
+        }
+
         void OnGUI()
         {
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 320, 330);
+            DrawNameTags(s);
+            panelRect = new Rect(10, 10, 320, 300);
 
-            GUI.Box(panelRect, "PROTOTIPO 4 — Mesa de juegos");
-            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
+            UiTheme.Panel(panelRect, "Sala de estar · La mesa");
+            GUILayout.BeginArea(new Rect(panelRect.x + 12, panelRect.y + 36, panelRect.width - 24, panelRect.height - 46));
 
             GUILayout.Label($"Criaturas en la mesa: {actors.Count}");
             GUILayout.Label("Click izq sobre una criatura: agarrarla y moverla; soltar para dejarla caer. " +
@@ -394,10 +402,13 @@ namespace CardboardPets.Table
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Agregar criatura de prueba")) AddTestCreature();
             if (GUILayout.Button("Vaciar mesa")) ClearTable();
-            GUI.enabled = ShapeStore.HasShape;
-            if (GUILayout.Button("◀  Volver a pintar (Prototipo 3)")) { SavePositions(); SceneManager.LoadScene("P3_Pintura"); }
-            GUI.enabled = true;
-            if (GUILayout.Button("Crear otra criatura  ▶  (Taller)")) { SavePositions(); SceneManager.LoadScene("P1_Recorte"); }
+            // Volver al taller para hacer una criatura nueva (parte de un cartón limpio).
+            if (GUILayout.Button("◀  Volver", GUILayout.Height(34)))
+            {
+                SavePositions();
+                ShapeStore.Clear();
+                SceneManager.LoadScene("P1_Recorte");
+            }
             GUILayout.EndArea();
         }
     }

@@ -42,29 +42,25 @@ namespace CardboardPets.Viewer
             cam.orthographic = false;
             cam.fieldOfView = 35f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.2f, 0.18f, 0.17f);
+            cam.backgroundColor = WorkshopSet.Dark;
 
+            // Taller: la pieza sobre el tapete de corte, iluminada por la lámpara de escritorio.
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.45f, 0.42f, 0.4f);
-
-            var light = FindFirstObjectByType<Light>();
-            if (light != null)
-            {
-                light.type = LightType.Directional;
-                light.shadows = LightShadows.Soft;
-                light.transform.rotation = Quaternion.Euler(50f, -35f, 0f);
-                light.intensity = 1.1f;
-            }
+            RenderSettings.ambientLight = new Color(0.27f, 0.21f, 0.16f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogDensity = 0.022f;
+            RenderSettings.fogColor = WorkshopSet.Dark;
+            QualitySettings.shadowDistance = 50f;
+            var oldLight = FindFirstObjectByType<Light>();
+            if (oldLight != null && oldLight.type == LightType.Directional) oldLight.enabled = false;
 
             plainMat = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(512, 11));
             edgeMat = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
 
-            ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Table";
-            Destroy(ground.GetComponent<Collider>());
-            ground.transform.localScale = new Vector3(2f, 1f, 2f);
-            ground.GetComponent<Renderer>().sharedMaterial =
-                CardboardTextures.LitMaterial(CardboardTextures.CreateWood(), 0.1f);
+            ground = new GameObject("Desk");
+            ground.transform.SetParent(transform, false);
+            WorkshopSet.Build(ground.transform, false);
 
             lastThickness = thickness;
             LoadShape();
@@ -178,10 +174,10 @@ namespace CardboardPets.Viewer
         {
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 320, 250);
+            panelRect = new Rect(10, 10, 320, 270);
 
-            GUI.Box(panelRect, "PROTOTIPO 2 — Extrusión a cartón");
-            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
+            UiTheme.Panel(panelRect, "Taller · Extrusión a cartón");
+            GUILayout.BeginArea(new Rect(panelRect.x + 12, panelRect.y + 36, panelRect.width - 24, panelRect.height - 46));
 
             GUILayout.Label($"Grosor: {thickness:0.00}");
             thickness = GUILayout.HorizontalSlider(thickness, 0.02f, 0.6f);
@@ -193,8 +189,8 @@ namespace CardboardPets.Viewer
                 GUILayout.Label("<color=#ffd27f>" + status + "</color>", Rich());
 
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Pintar la pieza  ▶  (Prototipo 3)")) SceneManager.LoadScene("P3_Pintura");
-            if (GUILayout.Button("◀  Volver al taller (Prototipo 1)")) SceneManager.LoadScene("P1_Recorte");
+            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) SceneManager.LoadScene("P3_Pintura");
+            if (GUILayout.Button("◀  Volver")) SceneManager.LoadScene("P1_Recorte");
             GUILayout.EndArea();
         }
 

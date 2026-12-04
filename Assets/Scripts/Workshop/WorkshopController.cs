@@ -42,7 +42,8 @@ namespace CardboardPets.Workshop
         readonly List<Vector2> trail = new List<Vector2>();
         List<Vector2> cutPolygon;
 
-        LineRenderer strokeLine, trailLine, bladeA, bladeB;
+        LineRenderer strokeLine, trailLine;
+        Scissors scissors;
         GameObject sheetObj, pieceObj, shadowObj;
         Material cardboardFace, cardboardEdge, lineMat;
 
@@ -66,10 +67,22 @@ namespace CardboardPets.Workshop
             cam.transform.position = new Vector3(0, 0, -10);
             cam.transform.rotation = Quaternion.identity;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.16f, 0.14f, 0.13f);
+            cam.backgroundColor = WorkshopSet.Dark;
 
+            // Taller: escritorio visto desde arriba, iluminado por una lámpara de escritorio.
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.6f, 0.57f, 0.52f);
+            RenderSettings.ambientLight = new Color(0.22f, 0.17f, 0.13f);
+            var oldLight = FindFirstObjectByType<Light>();
+            if (oldLight != null && oldLight.type == LightType.Directional) oldLight.enabled = false;
+            QualitySettings.shadowDistance = 60f;
+
+            // El marco del escritorio: "arriba" del escritorio apunta a la cámara (-Z).
+            var desk = new GameObject("Desk").transform;
+            desk.SetParent(transform, false);
+            desk.position = new Vector3(0f, 0f, 1.5f);
+            desk.rotation = Quaternion.Euler(-90f, 0f, 0f);
+            WorkshopSet.Build(desk, true);
+            CameraBackdrop.Create(cam, Scenery.Unlit(Scenery.CreateVignette(new Color(0.03f, 0.02f, 0.015f, 0.55f), 0.6f, 1.15f), Color.white), 5f, "LampVignette");
 
             var face = CardboardTextures.CreateFace(512, 3);
             cardboardFace = CardboardTextures.LitMaterial(face);
@@ -79,10 +92,16 @@ namespace CardboardPets.Workshop
             BuildSheet(face);
             strokeLine = MakeLine("Stroke", new Color(0.18f, 0.12f, 0.1f), 0.07f, -0.3f);
             trailLine = MakeLine("CutTrail", new Color(1f, 0.95f, 0.8f), 0.05f, -0.35f);
-            bladeA = MakeLine("BladeA", new Color(0.85f, 0.88f, 0.95f), 0.09f, -0.5f);
-            bladeB = MakeLine("BladeB", new Color(0.85f, 0.88f, 0.95f), 0.09f, -0.5f);
-            bladeA.positionCount = bladeB.positionCount = 2;
-            bladeA.enabled = bladeB.enabled = false;
+            scissors = new Scissors(transform, -0.5f);
+
+            // Si volvemos desde otra escena con una figura ya recortada, se muestra de nuevo lista.
+            if (ShapeStore.HasShape)
+            {
+                cutPolygon = new List<Vector2>(ShapeStore.Current);
+                SpawnPiece(cutPolygon);
+                precision = -1f;
+                state = State.Done;
+            }
         }
 
         void BuildSheet(Texture faceTexture)
@@ -95,6 +114,8 @@ namespace CardboardPets.Workshop
             var mat = CardboardTextures.LitMaterial(faceTexture);
             mat.mainTextureScale = new Vector2(sheetSize.x / 6f, sheetSize.y / 6f);
             sheetObj.GetComponent<Renderer>().sharedMaterial = mat;
+            sheetObj.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.TwoSided;
+            sheetObj.GetComponent<Renderer>().receiveShadows = false;   // evita auto-sombra (sale sobre el escritorio)
         }
 
         LineRenderer MakeLine(string lineName, Color color, float width, float z)
@@ -287,18 +308,13 @@ namespace CardboardPets.Workshop
         void UpdateBlades(Vector2 mouse)
         {
             bool show = state == State.Cut;
-            bladeA.enabled = bladeB.enabled = show;
+            scissors.SetVisible(show);
             if (!show) return;
 
             Vector2 pos = cutting ? bladePos : mouse;
-            float open = cutting ? 10f + 18f * (0.5f + 0.5f * Mathf.Sin(cutDistance * 10f)) : 24f;
-            Vector2 back = -bladeDir;
-            Vector2 a = Rotate(back, open) * 0.7f;
-            Vector2 b = Rotate(back, -open) * 0.7f;
-            bladeA.SetPosition(0, new Vector3(pos.x, pos.y, -0.5f));
-            bladeA.SetPosition(1, new Vector3(pos.x + a.x, pos.y + a.y, -0.5f));
-            bladeB.SetPosition(0, new Vector3(pos.x, pos.y, -0.5f));
-            bladeB.SetPosition(1, new Vector3(pos.x + b.x, pos.y + b.y, -0.5f));
+            // Mientras corta, "tijeretean": se abren y cierran según lo recortado; en reposo quedan abiertas.
+            float open = cutting ? 4f + 13f * (0.5f + 0.5f * Mathf.Sin(cutDistance * 9f)) : 17f;
+            scissors.Place(pos, bladeDir, open);
         }
 
         static Vector2 Rotate(Vector2 v, float degrees)
@@ -390,10 +406,10 @@ namespace CardboardPets.Workshop
         {
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 320, 440);
+            panelRect = new Rect(10, 10, 320, 450);
 
-            GUI.Box(panelRect, "PROTOTIPO 1 — Dibujo y recorte");
-            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
+            UiTheme.Panel(panelRect, "Taller · Dibujo y recorte");
+            GUILayout.BeginArea(new Rect(panelRect.x + 12, panelRect.y + 36, panelRect.width - 24, panelRect.height - 46));
 
             switch (state)
             {
@@ -411,7 +427,7 @@ namespace CardboardPets.Workshop
                     GUILayout.Label("3) ¡Recorte listo!");
                     GUILayout.Label($"Puntos del polígono: {cutPolygon.Count}");
                     GUILayout.Label($"Área: {Mathf.Abs(PolygonUtils.SignedArea(cutPolygon)):0.00} u²");
-                    GUILayout.Label($"Precisión del corte: {precision:0}%");
+                    if (precision >= 0f) GUILayout.Label($"Precisión del corte: {precision:0}%");
                     break;
             }
 
@@ -427,11 +443,9 @@ namespace CardboardPets.Workshop
 
             GUILayout.FlexibleSpace();
             if (state == State.Cut && GUILayout.Button("Corte automático (saltar el recorte a mano)")) AutoCut();
-            if (state == State.Done && GUILayout.Button("Pintar la pieza  ▶  (Prototipo 3)"))
-                SceneManager.LoadScene("P3_Pintura");
-            if (state == State.Done && GUILayout.Button("Ver extrusión en 3D  ▶  (Prototipo 2)"))
-                SceneManager.LoadScene("P2_Extrusion");
             if (state != State.Draw && GUILayout.Button("Descartar cartón y empezar de nuevo")) Discard();
+            if (state == State.Done && GUILayout.Button("Siguiente  ▶", GUILayout.Height(34)))
+                SceneManager.LoadScene("P2_Extrusion");
             GUILayout.EndArea();
         }
 

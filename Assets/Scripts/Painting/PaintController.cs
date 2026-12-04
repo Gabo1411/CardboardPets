@@ -23,19 +23,10 @@ namespace CardboardPets.Painting
         public float radiusWorld = 0.12f;
         [Range(0f, 1f)] public float opacity = 1f;
         [Range(0f, 1f)] public float hardness = 0.7f;
-        public bool mirror = false;
 
         // Mismo grosor relativo que el visor de extrusión (0.25 sobre una pieza de 3 unidades).
         float Thickness => ExtrusionDefaults.ThicknessFor(creatureSize);
 
-        static readonly Color[] Palette =
-        {
-            new Color(0.88f, 0.18f, 0.16f), new Color(0.96f, 0.55f, 0.12f), new Color(0.98f, 0.85f, 0.20f),
-            new Color(0.55f, 0.80f, 0.25f), new Color(0.15f, 0.55f, 0.30f), new Color(0.10f, 0.65f, 0.65f),
-            new Color(0.35f, 0.70f, 0.95f), new Color(0.15f, 0.30f, 0.80f), new Color(0.50f, 0.25f, 0.70f),
-            new Color(0.95f, 0.45f, 0.70f), new Color(0.97f, 0.97f, 0.97f), new Color(0.08f, 0.08f, 0.08f),
-            new Color(0.40f, 0.25f, 0.15f), new Color(0.50f, 0.50f, 0.50f),
-        };
         static readonly string[] PresetNames = System.Array.FindAll(SampleShapes.Names, n => n != SampleShapes.Names[0]);
 
         Camera cam;
@@ -49,7 +40,7 @@ namespace CardboardPets.Painting
 
         List<Vector2> source;
         Rect sourceBounds;
-        float uvScale, mirrorU;
+        float uvScale;
         int sampleIndex;
         string status = "";
 
@@ -72,18 +63,30 @@ namespace CardboardPets.Painting
             cam.orthographic = false;
             cam.fieldOfView = 30f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.20f, 0.18f, 0.17f);
+            cam.backgroundColor = new Color(0.10f, 0.075f, 0.06f);
+
+            // La criatura flota en el centro; el fondo es el taller desenfocado (luces bokeh cálidas).
+            CameraBackdrop.Create(cam, Scenery.Unlit(Scenery.CreateBokehBackdrop(4), Color.white), 60f, "BlurredWorkshop");
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.55f, 0.52f, 0.5f);
+            RenderSettings.ambientLight = new Color(0.50f, 0.43f, 0.37f);
             var light = FindFirstObjectByType<Light>();
             if (light != null)
             {
                 light.type = LightType.Directional;
-                light.intensity = 0.9f;
+                light.color = new Color(1f, 0.92f, 0.80f);
+                light.intensity = 0.95f;
                 light.shadows = LightShadows.None;
                 light.transform.rotation = Quaternion.Euler(25f, -15f, 0f);
             }
+            // Contraluz suave para despegar la pieza del fondo.
+            var rim = new GameObject("RimLight").AddComponent<Light>();
+            rim.transform.SetParent(transform, false);
+            rim.type = LightType.Directional;
+            rim.color = new Color(1f, 0.70f, 0.45f);
+            rim.intensity = 0.45f;
+            rim.shadows = LightShadows.None;
+            rim.transform.rotation = Quaternion.Euler(-20f, 160f, 0f);
 
             var baseTex = CardboardTextures.CreateFace(canvasSize, 11);
             basePixels = baseTex.GetPixels32();
@@ -93,7 +96,7 @@ namespace CardboardPets.Painting
             edgeMat = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
 
             wheel = new ColorWheel();
-            wheel.SetColor(Palette[0]);
+            wheel.SetColor(new Color(0.88f, 0.18f, 0.16f));
             cursorRing = MakeRing();
 
             sampleIndex = ShapeStore.HasShape ? 0 : 3;
@@ -129,7 +132,6 @@ namespace CardboardPets.Painting
             source = PolygonUtils.NormalizeToBase(clean, creatureSize);
             sourceBounds = PolygonUtils.Bounds(source);
             uvScale = 1f / Mathf.Max(sourceBounds.width, sourceBounds.height);
-            mirrorU = (0f - sourceBounds.xMin) * uvScale;     // eje de simetría (x = 0 de la pieza)
 
             if (creature == null)
             {
@@ -188,8 +190,7 @@ namespace CardboardPets.Painting
         /// <summary>¿El pincel (con su radio) toca la pieza? El centro del cursor puede estar fuera de la silueta.</summary>
         bool BrushTouchesPiece(Vector3 p)
         {
-            if (PolygonUtils.DistanceToPolygon(source, p) <= radiusWorld) return true;
-            return mirror && PolygonUtils.DistanceToPolygon(source, new Vector2(-p.x, p.y)) <= radiusWorld;
+            return PolygonUtils.DistanceToPolygon(source, p) <= radiusWorld;
         }
 
         Vector2 ToPixel(Vector3 p) =>
@@ -243,12 +244,6 @@ namespace CardboardPets.Painting
         {
             bool erase = tool == Tool.Eraser;
             canvas.StampSegment(from, to, RadiusPx, Color, opacity, hardness, erase);
-            if (mirror)
-            {
-                float axis = mirrorU * canvas.Size * 2f;
-                canvas.StampSegment(new Vector2(axis - from.x, from.y), new Vector2(axis - to.x, to.y),
-                                    RadiusPx, Color, opacity, hardness, erase);
-            }
         }
 
         void HandleShortcuts()
@@ -257,7 +252,6 @@ namespace CardboardPets.Painting
             if (Input.GetKeyDown(KeyCode.E)) tool = Tool.Eraser;
             if (Input.GetKeyDown(KeyCode.LeftBracket)) radiusWorld = Mathf.Max(0.02f, radiusWorld * 0.8f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) radiusWorld = Mathf.Min(0.6f, radiusWorld * 1.25f);
-            if (Input.GetKeyDown(KeyCode.M)) mirror = !mirror;
             if (Input.GetKeyDown(KeyCode.F)) { yaw = 0f; pitch = 4f; dist = 9.5f; }
 
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
@@ -303,13 +297,14 @@ namespace CardboardPets.Painting
         void OnGUI()
         {
             if (canvas == null) return;
+            UiTheme.Begin();
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             if (previewing) { DrawPreviewUI(s); return; }
             panelRect = new Rect(10, 10, 330, Mathf.Min(690f, Screen.height / s - 20f));
 
-            GUI.Box(panelRect, "PROTOTIPO 3 — Pintura");
-            GUILayout.BeginArea(new Rect(panelRect.x + 8, panelRect.y + 26, panelRect.width - 16, panelRect.height - 32));
+            UiTheme.Panel(panelRect, "Taller · Pintura");
+            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 34, panelRect.width - 20, panelRect.height - 42));
             panelScroll = GUILayout.BeginScrollView(panelScroll);
 
             GUILayout.BeginHorizontal();
@@ -321,32 +316,15 @@ namespace CardboardPets.Painting
             GUILayout.Label("Color");
             if (wheel.OnGUI(170f)) tool = Tool.Brush;
 
-            for (int row = 0; row < 2; row++)
-            {
-                GUILayout.BeginHorizontal();
-                for (int i = row * 7; i < row * 7 + 7; i++)
-                {
-                    var prev = GUI.backgroundColor;
-                    GUI.backgroundColor = Palette[i];
-                    if (GUILayout.Button("", GUILayout.Width(37), GUILayout.Height(24)))
-                    {
-                        wheel.SetColor(Palette[i]);
-                        tool = Tool.Brush;
-                    }
-                    GUI.backgroundColor = prev;
-                }
-                GUILayout.EndHorizontal();
-            }
             var p2 = GUI.backgroundColor;
             GUI.backgroundColor = Color;
-            GUILayout.Button("Color actual", GUILayout.Height(22));
+            GUILayout.Button("Color actual", UiTheme.Swatch, GUILayout.Height(22));
             GUI.backgroundColor = p2;
 
             GUILayout.Space(4);
             radiusWorld = Slider("Tamaño ([ ])", radiusWorld, 0.02f, 0.6f);
             opacity = Slider("Opacidad", opacity, 0.05f, 1f);
             hardness = Slider("Dureza", hardness, 0f, 1f);
-            mirror = GUILayout.Toggle(mirror, "Simetría izquierda/derecha (M)");
 
             GUILayout.Space(4);
             GUILayout.BeginHorizontal();
@@ -376,9 +354,8 @@ namespace CardboardPets.Painting
 
             GUILayout.Space(6);
             if (GUILayout.Button("Exportar textura PNG")) Export();
-            if (GUILayout.Button("Finalizar  ▶  vista previa de la criatura", GUILayout.Height(30))) StartPreview();
-            if (GUILayout.Button("Ver en 3D con grosor  ▶  (Prototipo 2)")) { SaveToStore(); SceneManager.LoadScene("P2_Extrusion"); }
-            if (GUILayout.Button("◀  Volver al taller (Prototipo 1)")) { SaveToStore(); SceneManager.LoadScene("P1_Recorte"); }
+            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) StartPreview();
+            if (GUILayout.Button("◀  Volver")) { SaveToStore(); SceneManager.LoadScene("P2_Extrusion"); }
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
@@ -389,7 +366,7 @@ namespace CardboardPets.Painting
         bool previewing;
         float previewT;
         GameObject previewShadow;
-        GUIStyle previewTitle;
+        string creatureName = "";
 
         void StartPreview()
         {
@@ -398,6 +375,7 @@ namespace CardboardPets.Painting
             cursorRing.enabled = false;
             previewing = true;
             previewT = 0f;
+            if (string.IsNullOrWhiteSpace(creatureName)) creatureName = CreatureStore.NextDefaultName();
             if (previewShadow == null) previewShadow = BlobShadow.Create("PreviewShadow");
             previewShadow.SetActive(true);
             canvas.Apply();
@@ -430,12 +408,13 @@ namespace CardboardPets.Painting
             panelRect = Rect.zero;
             float w = Screen.width / s, h = Screen.height / s;
 
-            if (previewTitle == null)
-                previewTitle = new GUIStyle(GUI.skin.label)
-                    { alignment = TextAnchor.MiddleCenter, fontSize = 22, fontStyle = FontStyle.Bold };
-            GUI.Label(new Rect(0, 18, w, 36), "Vista previa de tu criatura", previewTitle);
+            GUI.Label(new Rect(0, 18, w, 40), "Vista previa de tu criatura", UiTheme.Title);
 
-            if (GUI.Button(new Rect(20, h - 70, 210, 48), "◀  Seguir pintando")) EndPreview();
+            // Nombre de la criatura (aparecerá sobre ella en la mesa)
+            GUI.Label(new Rect(w * 0.5f - 160, h - 108, 320, 22), "Ponle un nombre a tu criatura", UiTheme.Centered);
+            creatureName = GUI.TextField(new Rect(w * 0.5f - 150, h - 82, 300, 34), creatureName, 20, GUI.skin.textField);
+
+            if (GUI.Button(new Rect(20, h - 70, 210, 48), "◀  Volver")) EndPreview();
             if (GUI.Button(new Rect(w - 250, h - 70, 230, 48), "Llevar a la mesa  ▶")) BringToTable();
         }
 
@@ -444,7 +423,7 @@ namespace CardboardPets.Painting
             var normalized = PolygonUtils.NormalizeToBase(source, CreatureStore.StandardSize);
             var face = Instantiate(canvas.Texture);
             face.name = "CreatureFace";
-            CreatureStore.Add(normalized, face, Viewer.ExtrusionViewer.DefaultThickness);
+            CreatureStore.Add(normalized, face, Viewer.ExtrusionViewer.DefaultThickness, creatureName);
             SaveToStore();
             SceneManager.LoadScene("P4_Mesa");
         }

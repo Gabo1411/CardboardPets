@@ -25,11 +25,15 @@ namespace CardboardPets.Core
         public static IReadOnlyList<CreatureData> All => items;
         public static int Count => items.Count;
 
-        public static CreatureData Add(IList<Vector2> normalizedPolygon, Texture2D face, float thickness)
+        /// <summary>Nombre que se propone a la próxima criatura.</summary>
+        public static string NextDefaultName() => "Criatura " + (counter + 1);
+
+        public static CreatureData Add(IList<Vector2> normalizedPolygon, Texture2D face, float thickness, string name = null)
         {
+            counter++;
             var data = new CreatureData
             {
-                Name = "Criatura " + (++counter),
+                Name = string.IsNullOrWhiteSpace(name) ? "Criatura " + counter : name.Trim(),
                 Polygon = new List<Vector2>(normalizedPolygon).ToArray(),
                 Face = face,
                 Thickness = thickness

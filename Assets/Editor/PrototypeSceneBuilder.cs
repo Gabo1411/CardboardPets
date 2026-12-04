@@ -33,7 +33,7 @@ namespace CardboardPets.EditorTools
                 new EditorBuildSettingsScene(p4, true),
             };
             AssetDatabase.SaveAssets();
-            Debug.Log("[CardboardPets] Escenas generadas: " + p1 + ", " + p2 + ", " + p3);
+            Debug.Log("[CardboardPets] Escenas generadas: " + p1 + ", " + p2 + ", " + p3 + ", " + p4);
         }
 
         static string BuildScene(string sceneName, Type controllerType)
