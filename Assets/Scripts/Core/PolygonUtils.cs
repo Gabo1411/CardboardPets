@@ -43,6 +43,34 @@ namespace CardboardPets.Core
             return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
+        /// <summary>Subdivide cada arista para que no haya puntos más separados que spacing (conserva las esquinas).</summary>
+        public static List<Vector2> Resample(IList<Vector2> closed, float spacing)
+        {
+            var r = new List<Vector2>();
+            for (int i = 0, n = closed.Count; i < n; i++)
+            {
+                Vector2 a = closed[i], b = closed[(i + 1) % n];
+                int k = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) / spacing));
+                for (int j = 0; j < k; j++) r.Add(Vector2.Lerp(a, b, j / (float)k));
+            }
+            return r;
+        }
+
+        /// <summary>Distancia de q al polígono: 0 si está dentro, o la distancia al borde si está fuera.</summary>
+        public static float DistanceToPolygon(IList<Vector2> poly, Vector2 q)
+        {
+            bool inside = false;
+            float best = float.MaxValue;
+            for (int i = 0, n = poly.Count, j = n - 1; i < n; j = i++)
+            {
+                Vector2 a = poly[i], b = poly[j];
+                if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x)
+                    inside = !inside;
+                best = Mathf.Min(best, DistanceToSegment(q, a, b));
+            }
+            return inside ? 0f : best;
+        }
+
         // ---------------------------------------------------------------- Simplificación
 
         /// <summary>Ramer-Douglas-Peucker sobre un polígono cerrado.</summary>

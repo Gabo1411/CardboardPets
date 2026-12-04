@@ -8,8 +8,8 @@ namespace CardboardPets.Painting
 {
     /// <summary>
     /// Prototipo 3 — Pintar la cara visible de la pieza recortada.
-    /// Raycast del mouse contra la malla extruida -> UV -> sellos sobre PaintCanvas.
-    /// Pincel, borrador, rellenar, simetría y deshacer/rehacer.
+    /// El mouse se proyecta sobre el plano de la cara frontal -> UV -> sellos sobre PaintCanvas.
+    /// Se puede pintar mientras el pincel (su radio) toque la pieza, aunque el centro del cursor quede fuera.
     /// </summary>
     public class PaintController : MonoBehaviour
     {
@@ -17,7 +17,6 @@ namespace CardboardPets.Painting
 
         [Header("Pieza")]
         public float creatureSize = 4f;
-        public float thickness = 0.1f;
         public int canvasSize = 1024;
 
         [Header("Pincel")]
@@ -25,6 +24,9 @@ namespace CardboardPets.Painting
         [Range(0f, 1f)] public float opacity = 1f;
         [Range(0f, 1f)] public float hardness = 0.7f;
         public bool mirror = false;
+
+        // Mismo grosor relativo que el visor de extrusión (0.25 sobre una pieza de 3 unidades).
+        float Thickness => ExtrusionDefaults.ThicknessFor(creatureSize);
 
         static readonly Color[] Palette =
         {
@@ -34,14 +36,15 @@ namespace CardboardPets.Painting
             new Color(0.95f, 0.45f, 0.70f), new Color(0.97f, 0.97f, 0.97f), new Color(0.08f, 0.08f, 0.08f),
             new Color(0.40f, 0.25f, 0.15f), new Color(0.50f, 0.50f, 0.50f),
         };
+        static readonly string[] PresetNames = System.Array.FindAll(SampleShapes.Names, n => n != SampleShapes.Names[0]);
 
         Camera cam;
         GameObject creature;
-        MeshCollider col;
         Mesh mesh;
         Material edgeMat, plainMat, paintMat;
         Color32[] basePixels;
         PaintCanvas canvas;
+        ColorWheel wheel;
         LineRenderer cursorRing;
 
         List<Vector2> source;
@@ -51,13 +54,15 @@ namespace CardboardPets.Painting
         string status = "";
 
         Tool tool = Tool.Brush;
-        Color color = new Color(0.88f, 0.18f, 0.16f);
-        bool stroking, hasLast;
+        bool holding, strokeOpen, hasLast;
         Vector2 lastPx;
 
         float yaw, pitch = 4f, dist = 9.5f;
         Rect panelRect;
+        Vector2 panelScroll;
         string lastExport = "";
+
+        Color Color => wheel.Color;
 
         // ------------------------------------------------------------------ Setup
 
@@ -87,6 +92,8 @@ namespace CardboardPets.Painting
             plainMat = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(512, 11));
             edgeMat = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
 
+            wheel = new ColorWheel();
+            wheel.SetColor(Palette[0]);
             cursorRing = MakeRing();
 
             sampleIndex = ShapeStore.HasShape ? 0 : 3;
@@ -129,13 +136,10 @@ namespace CardboardPets.Painting
                 creature = new GameObject("PaintablePiece");
                 creature.AddComponent<MeshFilter>();
                 creature.AddComponent<MeshRenderer>();
-                col = creature.AddComponent<MeshCollider>();
             }
             if (mesh != null) Destroy(mesh);
-            mesh = CardboardMeshBuilder.Build(source, thickness, 0.45f);
+            mesh = CardboardMeshBuilder.Build(source, Thickness, 0.45f);
             creature.GetComponent<MeshFilter>().sharedMesh = mesh;
-            col.sharedMesh = null;
-            col.sharedMesh = mesh;
 
             // Lienzo: retoma la pintura previa solo para la pieza del taller.
             Color32[] existing = index == 0 && PaintStore.Layer != null && PaintStore.Size == canvasSize
@@ -153,7 +157,11 @@ namespace CardboardPets.Painting
             if (sampleIndex == 0 && canvas != null) PaintStore.Save(canvas.Layer, canvas.Size, canvas.Texture);
         }
 
-        void OnDestroy() { SaveToStore(); }
+        void OnDestroy()
+        {
+            SaveToStore();
+            if (wheel != null) wheel.Destroy();
+        }
 
         // ------------------------------------------------------------------ Entrada
 
@@ -165,13 +173,27 @@ namespace CardboardPets.Painting
             return panelRect.Contains(gui);
         }
 
-        bool TryPick(out RaycastHit hit)
+        /// <summary>Proyecta el mouse sobre el plano de la cara frontal (z = -grosor/2).</summary>
+        bool TryPickPlane(out Vector3 point)
         {
+            point = default;
             var ray = cam.ScreenPointToRay(Input.mousePosition);
-            if (Physics.Raycast(ray, out hit, 100f) && hit.collider == col && hit.normal.z < -0.5f)
-                return true;
-            return false;
+            if (ray.direction.z <= 1e-4f) return false;
+            float t = (-Thickness * 0.5f - ray.origin.z) / ray.direction.z;
+            if (t < 0f) return false;
+            point = ray.origin + ray.direction * t;
+            return true;
         }
+
+        /// <summary>¿El pincel (con su radio) toca la pieza? El centro del cursor puede estar fuera de la silueta.</summary>
+        bool BrushTouchesPiece(Vector3 p)
+        {
+            if (PolygonUtils.DistanceToPolygon(source, p) <= radiusWorld) return true;
+            return mirror && PolygonUtils.DistanceToPolygon(source, new Vector2(-p.x, p.y)) <= radiusWorld;
+        }
+
+        Vector2 ToPixel(Vector3 p) =>
+            new Vector2((p.x - sourceBounds.xMin) * uvScale, (p.y - sourceBounds.yMin) * uvScale) * canvas.Size;
 
         float RadiusPx => radiusWorld / creatureSize * canvas.Size;
 
@@ -182,35 +204,34 @@ namespace CardboardPets.Painting
             UpdateCamera();
 
             bool overUi = PointerOverPanel();
-            RaycastHit hit = default;
-            bool hover = !overUi && TryPick(out hit);
+            Vector3 pt = default;
+            bool onPlane = !overUi && TryPickPlane(out pt);
+            bool canPaint = onPlane && BrushTouchesPiece(pt);
+            UpdateRing(canPaint, pt);
 
-            UpdateRing(hover, hit);
-
-            if (!overUi && Input.GetMouseButtonDown(0) && hover)
+            if (!overUi && Input.GetMouseButtonDown(0))
             {
-                canvas.BeginStroke();
-                stroking = true;
+                holding = true;
                 hasLast = false;
             }
 
-            if (stroking && Input.GetMouseButton(0))
+            if (holding && Input.GetMouseButton(0))
             {
-                if (hover)
+                if (canPaint)
                 {
-                    Vector2 px = hit.textureCoord * canvas.Size;
-                    Vector2 from = hasLast ? lastPx : px;
-                    DoStamp(from, px);
+                    if (!strokeOpen) { canvas.BeginStroke(); strokeOpen = true; }
+                    Vector2 px = ToPixel(pt);
+                    DoStamp(hasLast ? lastPx : px, px);
                     lastPx = px;
                     hasLast = true;
                 }
                 else hasLast = false;
             }
 
-            if (stroking && Input.GetMouseButtonUp(0))
+            if (Input.GetMouseButtonUp(0))
             {
-                canvas.EndStroke();
-                stroking = false;
+                if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
+                holding = false;
                 hasLast = false;
             }
 
@@ -220,13 +241,12 @@ namespace CardboardPets.Painting
         void DoStamp(Vector2 from, Vector2 to)
         {
             bool erase = tool == Tool.Eraser;
-            canvas.StampSegment(from, to, RadiusPx, color, opacity, hardness, erase);
+            canvas.StampSegment(from, to, RadiusPx, Color, opacity, hardness, erase);
             if (mirror)
             {
                 float axis = mirrorU * canvas.Size * 2f;
-                Vector2 f2 = new Vector2(axis - from.x, from.y);
-                Vector2 t2 = new Vector2(axis - to.x, to.y);
-                canvas.StampSegment(f2, t2, RadiusPx, color, opacity, hardness, erase);
+                canvas.StampSegment(new Vector2(axis - from.x, from.y), new Vector2(axis - to.x, to.y),
+                                    RadiusPx, Color, opacity, hardness, erase);
             }
         }
 
@@ -256,31 +276,24 @@ namespace CardboardPets.Painting
             Vector3 target = new Vector3(0f, sourceBounds.height * 0.5f, 0f);
             Quaternion rot = Quaternion.Euler(pitch, yaw, 0f);
             Vector3 pos = target - rot * Vector3.forward * dist;
-            // Desplaza la pieza hacia la derecha en pantalla para que no quede detrás del panel.
-            pos -= cam.transform.right * 1.7f;
+            pos -= rot * Vector3.right * 1.7f;    // la pieza queda a la derecha del panel
             cam.transform.SetPositionAndRotation(pos, rot);
         }
 
-        void UpdateRing(bool hover, RaycastHit hit)
+        void UpdateRing(bool visible, Vector3 point)
         {
-            cursorRing.enabled = hover;
-            if (!hover) return;
+            cursorRing.enabled = visible;
+            if (!visible) return;
 
-            Vector3 n = hit.normal;
-            Vector3 right = Vector3.Cross(Vector3.up, n);
-            if (right.sqrMagnitude < 1e-4f) right = Vector3.right;
-            right.Normalize();
-            Vector3 up = Vector3.Cross(n, right);
-            Vector3 center = hit.point + n * 0.02f;
-
-            float lum = 0.299f * color.r + 0.587f * color.g + 0.114f * color.b;
+            Vector3 center = new Vector3(point.x, point.y, -Thickness * 0.5f - 0.02f);
+            float lum = 0.299f * Color.r + 0.587f * Color.g + 0.114f * Color.b;
             Color ringColor = (tool == Tool.Eraser || lum < 0.5f) ? Color.white : new Color(0.1f, 0.1f, 0.1f);
             cursorRing.startColor = cursorRing.endColor = ringColor;
 
             for (int i = 0; i < 48; i++)
             {
                 float a = i / 48f * Mathf.PI * 2f;
-                cursorRing.SetPosition(i, center + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * radiusWorld);
+                cursorRing.SetPosition(i, center + new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * radiusWorld);
             }
         }
 
@@ -291,10 +304,11 @@ namespace CardboardPets.Painting
             if (canvas == null) return;
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 330, 650);
+            panelRect = new Rect(10, 10, 330, Mathf.Min(690f, Screen.height / s - 20f));
 
             GUI.Box(panelRect, "PROTOTIPO 3 — Pintura");
-            GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 26, panelRect.width - 20, panelRect.height - 32));
+            GUILayout.BeginArea(new Rect(panelRect.x + 8, panelRect.y + 26, panelRect.width - 16, panelRect.height - 32));
+            panelScroll = GUILayout.BeginScrollView(panelScroll);
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Toggle(tool == Tool.Brush, "Pincel (B)", GUI.skin.button)) tool = Tool.Brush;
@@ -303,6 +317,8 @@ namespace CardboardPets.Painting
 
             GUILayout.Space(4);
             GUILayout.Label("Color");
+            if (wheel.OnGUI(170f)) tool = Tool.Brush;
+
             for (int row = 0; row < 2; row++)
             {
                 GUILayout.BeginHorizontal();
@@ -310,20 +326,17 @@ namespace CardboardPets.Painting
                 {
                     var prev = GUI.backgroundColor;
                     GUI.backgroundColor = Palette[i];
-                    if (GUILayout.Button("", GUILayout.Width(38), GUILayout.Height(24)))
+                    if (GUILayout.Button("", GUILayout.Width(37), GUILayout.Height(24)))
                     {
-                        color = Palette[i];
+                        wheel.SetColor(Palette[i]);
                         tool = Tool.Brush;
                     }
                     GUI.backgroundColor = prev;
                 }
                 GUILayout.EndHorizontal();
             }
-            color.r = Slider("R", color.r, 0f, 1f);
-            color.g = Slider("G", color.g, 0f, 1f);
-            color.b = Slider("B", color.b, 0f, 1f);
             var p2 = GUI.backgroundColor;
-            GUI.backgroundColor = color;
+            GUI.backgroundColor = Color;
             GUILayout.Button("Color actual", GUILayout.Height(22));
             GUI.backgroundColor = p2;
 
@@ -342,18 +355,16 @@ namespace CardboardPets.Painting
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Rellenar todo")) canvas.FillAll(color, opacity, false);
-            if (GUILayout.Button("Borrar todo")) canvas.FillAll(color, 1f, true);
+            if (GUILayout.Button("Rellenar todo")) canvas.FillAll(Color, opacity, false);
+            if (GUILayout.Button("Borrar todo")) canvas.FillAll(Color, 1f, true);
             GUILayout.EndHorizontal();
 
             if (!ShapeStore.HasShape || sampleIndex != 0)
             {
                 GUILayout.Space(4);
-                GUILayout.Label("Silueta de prueba:");
-                GUILayout.BeginHorizontal();
-                for (int i = 1; i < SampleShapes.Names.Length; i++)
-                    if (GUILayout.Button(i.ToString(), GUILayout.Width(36))) LoadShape(i);
-                GUILayout.EndHorizontal();
+                GUILayout.Label("Silueta de prueba (no hay recorte del taller):");
+                int pick = GUILayout.SelectionGrid(-1, PresetNames, 3);
+                if (pick >= 0) LoadShape(pick + 1);
             }
 
             GUILayout.Space(4);
@@ -361,10 +372,12 @@ namespace CardboardPets.Painting
             if (!string.IsNullOrEmpty(status)) GUILayout.Label(status);
             if (!string.IsNullOrEmpty(lastExport)) GUILayout.Label("Exportado: " + lastExport);
 
-            GUILayout.FlexibleSpace();
+            GUILayout.Space(6);
             if (GUILayout.Button("Exportar textura PNG")) Export();
             if (GUILayout.Button("Ver en 3D con grosor  ▶  (Prototipo 2)")) { SaveToStore(); SceneManager.LoadScene("P2_Extrusion"); }
             if (GUILayout.Button("◀  Volver al taller (Prototipo 1)")) { SaveToStore(); SceneManager.LoadScene("P1_Recorte"); }
+
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
@@ -387,5 +400,11 @@ namespace CardboardPets.Painting
             }
             catch (System.Exception e) { lastExport = "error: " + e.Message; }
         }
+    }
+
+    /// <summary>Grosor por defecto de la lámina, expresado relativo al tamaño de la pieza.</summary>
+    public static class ExtrusionDefaults
+    {
+        public static float ThicknessFor(float creatureSize) => Viewer.ExtrusionViewer.DefaultThickness * creatureSize / 3f;
     }
 }

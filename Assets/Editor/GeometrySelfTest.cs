@@ -77,6 +77,25 @@ namespace CardboardPets.EditorTools
             Check("rechaza 2 puntos", !PolygonUtils.TryClean(new List<Vector2> { new(0, 0), new(1, 1) }, 0.03f, 0.3f, out _, out _));
             Check("rechaza área mínima", !PolygonUtils.TryClean(new List<Vector2> { new(0, 0), new(.1f, 0), new(.1f, .1f) }, 0.001f, 0.3f, out _, out _));
 
+            // 4b) Formas predeterminadas del taller, remuestreo y distancia al polígono
+            for (int i = 1; i < SampleShapes.Names.Length; i++)
+            {
+                var raw = SampleShapes.Get(i);
+                bool ok = PolygonUtils.TryClean(raw, 0.0005f, 1e-4f, out var clean, out string err);
+                bool tri = ok && PolygonUtils.Triangulate(clean).Length == (clean.Count - 2) * 3;
+                Check($"forma predeterminada '{SampleShapes.Names[i]}'", ok && tri, err);
+                if (!ok) continue;
+                var dense = PolygonUtils.Resample(clean, 0.06f * PolygonUtils.Bounds(clean).width / 2f);
+                Check($"remuestreo '{SampleShapes.Names[i]}' conserva el área",
+                      Mathf.Abs(Mathf.Abs(PolygonUtils.SignedArea(dense)) - Mathf.Abs(PolygonUtils.SignedArea(clean))) < 1e-3f);
+            }
+            {
+                var sq = new List<Vector2> { new(0, 0), new(2, 0), new(2, 2), new(0, 2) };
+                Check("distancia: dentro = 0", PolygonUtils.DistanceToPolygon(sq, new Vector2(1, 1)) == 0f);
+                Check("distancia: fuera", Mathf.Abs(PolygonUtils.DistanceToPolygon(sq, new Vector2(3, 1)) - 1f) < 1e-4f);
+                Check("distancia: esquina", Mathf.Abs(PolygonUtils.DistanceToPolygon(sq, new Vector2(3, 3)) - Mathf.Sqrt(2f)) < 1e-4f);
+            }
+
             // 5) Motor de pintura
             {
                 const int N = 128;
@@ -115,6 +134,14 @@ namespace CardboardPets.EditorTools
                 int undos = 0; while (cv.Undo()) undos++;
                 Check("historial acotado", undos == CardboardPets.Painting.PaintCanvas.MaxHistory, $"(undos={undos})");
                 Object.DestroyImmediate(cv.Texture);
+
+                // Rueda de color: conversión HSV <-> RGB estable
+                var wheel = new CardboardPets.Painting.ColorWheel();
+                var teal = new Color(0.10f, 0.65f, 0.65f);
+                wheel.SetColor(teal);
+                var back = wheel.Color;
+                Check("rueda de color: ida y vuelta", Mathf.Abs(back.r - teal.r) < 0.01f && Mathf.Abs(back.g - teal.g) < 0.01f && Mathf.Abs(back.b - teal.b) < 0.01f);
+                wheel.Destroy();
             }
 
             sb.AppendLine(fails == 0 ? "RESULTADO: todo OK" : $"RESULTADO: {fails} FALLOS");

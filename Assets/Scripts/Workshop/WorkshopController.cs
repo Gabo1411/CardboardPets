@@ -19,6 +19,8 @@ namespace CardboardPets.Workshop
 
         [Header("Dibujo")]
         public float strokeSpacing = 0.06f;
+        public float presetSize = 6.5f;                   // tamaño de las formas predeterminadas (mundo)
+        public Vector2 presetOffset = new Vector2(1.2f, 0f); // desplazadas para no quedar bajo el panel
 
         [Header("Corte")]
         [Range(0f, 1f)] public float assist = 0.65f;     // cuánto "imanta" la tijera a la línea
@@ -51,6 +53,8 @@ namespace CardboardPets.Workshop
         string message = "";
 
         Rect panelRect;
+        static readonly string[] PresetNames = System.Array.ConvertAll(
+            System.Array.FindAll(SampleShapes.Names, n => n != SampleShapes.Names[0]), n => n);
 
         // ------------------------------------------------------------------ Setup
 
@@ -181,6 +185,21 @@ namespace CardboardPets.Workshop
             }
         }
 
+        /// <summary>Coloca una forma predeterminada como línea de corte lista para recortar.</summary>
+        void UsePreset(int shapeIndex)
+        {
+            if (!PolygonUtils.TryClean(SampleShapes.Get(shapeIndex), 0.0005f, 1e-4f, out var clean, out _)) return;
+            Rect b = PolygonUtils.Bounds(clean);
+            float scale = presetSize / Mathf.Max(b.width, b.height);
+            var pts = new List<Vector2>(clean.Count);
+            foreach (var p in clean) pts.Add((p - b.center) * scale + presetOffset);
+
+            stroke.Clear();
+            stroke.AddRange(PolygonUtils.Resample(pts, strokeSpacing));
+            drawing = false;
+            BeginCut();
+        }
+
         void RefreshStrokeLine(bool closed)
         {
             strokeLine.loop = closed;
@@ -215,7 +234,13 @@ namespace CardboardPets.Workshop
                 {
                     cutting = true;
                     bladePos = raw;
-                    if (trail.Count == 0) { trail.Add(bladePos); }
+                    if (trail.Count == 0)
+                    {
+                        // Fijar el primer punto: si no, LineRenderer lo deja en (0,0) y aparece una línea desde el centro.
+                        trail.Add(bladePos);
+                        trailLine.positionCount = 1;
+                        trailLine.SetPosition(0, new Vector3(bladePos.x, bladePos.y, -0.35f));
+                    }
                     message = "";
                 }
                 else
@@ -365,7 +390,7 @@ namespace CardboardPets.Workshop
         {
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 320, 330);
+            panelRect = new Rect(10, 10, 320, 440);
 
             GUI.Box(panelRect, "PROTOTIPO 1 — Dibujo y recorte");
             GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
@@ -373,7 +398,10 @@ namespace CardboardPets.Workshop
             switch (state)
             {
                 case State.Draw:
-                    GUILayout.Label("1) Dibujá el contorno de tu criatura con el mouse (mantené click).");
+                    GUILayout.Label("1) Dibujá el contorno de tu criatura con el mouse (mantené click)...");
+                    GUILayout.Label("...o elegí una forma predeterminada para recortar:");
+                    int pick = GUILayout.SelectionGrid(-1, PresetNames, 3);
+                    if (pick >= 0) UsePreset(pick + 1);
                     break;
                 case State.Cut:
                     GUILayout.Label("2) Hacé click cerca del inicio de la línea y arrastrá las tijeras siguiendo el trazo hasta cerrar la forma.");

@@ -7,7 +7,8 @@ namespace CardboardPets.Core
     public static class SampleShapes
     {
         public static readonly string[] Names =
-            { "Del taller", "Estrella", "Gota", "Gato", "Letra L", "Círculo", "Irregular" };
+            { "Del taller", "Estrella", "Gota", "Gato", "Letra L", "Círculo", "Irregular",
+              "Cuadrado", "Corazón", "Triángulo" };
 
         public static List<Vector2> Get(int index)
         {
@@ -52,6 +53,21 @@ namespace CardboardPets.Core
                         float a = i / 48f * Mathf.PI * 2f;
                         p.Add(new Vector2(Mathf.Cos(a), Mathf.Sin(a)));
                     }
+                    break;
+                case 7: // Cuadrado
+                    p.AddRange(new[] { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1) });
+                    break;
+                case 8: // Corazón
+                    for (int i = 0; i < 100; i++)
+                    {
+                        float t = i / 100f * Mathf.PI * 2f;
+                        float x = 16f * Mathf.Pow(Mathf.Sin(t), 3f);
+                        float y = 13f * Mathf.Cos(t) - 5f * Mathf.Cos(2f * t) - 2f * Mathf.Cos(3f * t) - Mathf.Cos(4f * t);
+                        p.Add(new Vector2(x, y) / 16f);
+                    }
+                    break;
+                case 9: // Triángulo
+                    p.AddRange(new[] { new Vector2(-1, 0), new Vector2(1, 0), new Vector2(0, 1.7f) });
                     break;
                 default: // Irregular (muchos puntos, ruido)
                     for (int i = 0; i < 140; i++)

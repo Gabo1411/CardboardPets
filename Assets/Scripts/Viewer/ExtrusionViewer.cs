@@ -7,41 +7,42 @@ namespace CardboardPets.Viewer
 {
     /// <summary>
     /// Prototipo 2 — Visor de la extrusión 2D -> lámina de cartón 3D.
-    /// Toma el recorte del taller (ShapeStore) o una silueta de prueba, genera la malla
-    /// y deja inspeccionarla con una cámara orbital sobre una "mesa".
-    /// Si la pieza del taller fue pintada (Prototipo 3), se ve la pintura en el frente.
+    /// Parte siempre de la figura recortada en el taller (ShapeStore). Si la pieza fue pintada
+    /// (Prototipo 3) se ve la pintura en el frente. La cámara orbita sola tras 10 s de inactividad.
     /// </summary>
     public class ExtrusionViewer : MonoBehaviour
     {
+        public const float DefaultThickness = 0.25f;
+        public const float IdleSecondsBeforeSpin = 10f;
+
         [Header("Criatura")]
         public float creatureSize = 3f;
-        [Range(0.02f, 0.6f)] public float thickness = 0.1f;
+        [Range(0.02f, 0.6f)] public float thickness = DefaultThickness;
         public float edgeTile = 0.45f;
 
         Camera cam;
-        WireframeCamera wire;
         GameObject creature, ground;
         Mesh mesh;
         Material plainMat, edgeMat, paintedMat;
 
         List<Vector2> source;
-        int sampleIndex;                      // 0 = recorte del taller
         int polyCount, triCount, vertCount;
         string status = "";
 
         float yaw = -30f, pitch = 18f, dist = 7f;
-        bool autoRotate = true;
+        float idleTime;
         float lastThickness;
         Rect panelRect;
 
         void Awake()
         {
+            thickness = DefaultThickness; // ignora el valor guardado en la escena
+
             cam = Camera.main;
             cam.orthographic = false;
             cam.fieldOfView = 35f;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.2f, 0.18f, 0.17f);
-            wire = cam.gameObject.GetComponent<WireframeCamera>() ?? cam.gameObject.AddComponent<WireframeCamera>();
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.45f, 0.42f, 0.4f);
@@ -65,42 +66,39 @@ namespace CardboardPets.Viewer
             ground.GetComponent<Renderer>().sharedMaterial =
                 CardboardTextures.LitMaterial(MakeWoodTexture(), 0.1f);
 
-            sampleIndex = ShapeStore.HasShape ? 0 : 1;
             lastThickness = thickness;
-            LoadSample(sampleIndex);
+            LoadShape();
         }
 
         // ------------------------------------------------------------------ Datos
 
-        void LoadSample(int index)
+        void LoadShape()
         {
-            sampleIndex = index;
             List<Vector2> poly;
-
-            if (index == 0)
+            if (ShapeStore.HasShape)
             {
-                if (!ShapeStore.HasShape)
-                {
-                    status = "No hay recorte del taller todavía. Usá una silueta de prueba.";
-                    return;
-                }
                 poly = new List<Vector2>(ShapeStore.Current);
+                status = "";
             }
-            else poly = SampleShapes.Get(index);
+            else
+            {
+                // Sin recorte no hay nada que mostrar: figura de reserva para que la escena no quede vacía.
+                poly = SampleShapes.Get(3);
+                status = "Todavía no hay una figura recortada. Volvé al taller y cortá una.";
+            }
 
             if (!PolygonUtils.TryClean(poly, 0.0005f, 1e-4f, out var clean, out string err))
             {
-                status = "Silueta inválida: " + err;
+                status = "Figura inválida: " + err;
                 return;
             }
             source = PolygonUtils.NormalizeToBase(clean, creatureSize);
-            status = "";
             Rebuild();
         }
 
         Material FrontMaterial()
         {
-            if (sampleIndex == 0 && PaintStore.HasPaint)
+            if (ShapeStore.HasShape && PaintStore.HasPaint)
             {
                 if (paintedMat == null) paintedMat = CardboardTextures.LitMaterial(PaintStore.Final);
                 return paintedMat;
@@ -155,19 +153,27 @@ namespace CardboardPets.Viewer
         void Update()
         {
             bool overUi = PointerOverPanel();
+            bool dragging = !overUi && (Input.GetMouseButton(0) || Input.GetMouseButton(1));
+            float scroll = overUi ? 0f : Input.mouseScrollDelta.y;
 
-            if (!overUi && (Input.GetMouseButton(0) || Input.GetMouseButton(1)))
+            if (dragging)
             {
                 yaw += Input.GetAxis("Mouse X") * 4f;
                 pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 4f, 2f, 85f);
-                autoRotate = false;
             }
-            else if (autoRotate) yaw += 20f * Time.deltaTime;
+            if (!Mathf.Approximately(scroll, 0f)) dist = Mathf.Clamp(dist - scroll * 0.6f, 3f, 16f);
 
-            if (!overUi) dist = Mathf.Clamp(dist - Input.mouseScrollDelta.y * 0.6f, 3f, 16f);
-
-            for (int i = 0; i < SampleShapes.Names.Length; i++)
-                if (Input.GetKeyDown(KeyCode.Alpha0 + i)) LoadSample(i);
+            // Rotación automática: arranca tras 10 s sin tocar la cámara y se detiene al instante al tocarla.
+            if (dragging || !Mathf.Approximately(scroll, 0f)) idleTime = 0f;
+            else
+            {
+                idleTime += Time.deltaTime;
+                if (idleTime >= IdleSecondsBeforeSpin)
+                {
+                    float ease = Mathf.Clamp01((idleTime - IdleSecondsBeforeSpin) / 1.5f); // arranque suave
+                    yaw += 20f * ease * Time.deltaTime;
+                }
+            }
 
             Vector3 target = new Vector3(0f, creatureSize * 0.45f, 0f);
             Quaternion rot = Quaternion.Euler(pitch, yaw, 0f);
@@ -191,31 +197,17 @@ namespace CardboardPets.Viewer
         {
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-            panelRect = new Rect(10, 10, 320, 450);
+            panelRect = new Rect(10, 10, 320, 250);
 
             GUI.Box(panelRect, "PROTOTIPO 2 — Extrusión a cartón");
             GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 28, panelRect.width - 20, panelRect.height - 36));
 
-            GUILayout.Label("Silueta (teclas 0-6):");
-            for (int i = 0; i < SampleShapes.Names.Length; i++)
-            {
-                bool disabled = i == 0 && !ShapeStore.HasShape;
-                GUI.enabled = !disabled;
-                bool selected = i == sampleIndex;
-                if (GUILayout.Toggle(selected, $"{i}  {SampleShapes.Names[i]}", GUI.skin.button) && !selected) LoadSample(i);
-                GUI.enabled = true;
-            }
-
-            GUILayout.Space(6);
             GUILayout.Label($"Grosor: {thickness:0.00}");
             thickness = GUILayout.HorizontalSlider(thickness, 0.02f, 0.6f);
 
-            autoRotate = GUILayout.Toggle(autoRotate, "Rotación automática");
-            wire.wireframe = GUILayout.Toggle(wire.wireframe, "Ver topología (alambre)");
-
             GUILayout.Space(6);
             GUILayout.Label($"Polígono: {polyCount} pts   Malla: {vertCount} vértices / {triCount} triángulos");
-            GUILayout.Label("Arrastrá para orbitar, rueda para zoom.");
+            GUILayout.Label("Arrastrá para orbitar, rueda para zoom. Sin tocar la cámara 10 s, gira sola.");
             if (!string.IsNullOrEmpty(status))
                 GUILayout.Label("<color=#ffd27f>" + status + "</color>", Rich());
 
