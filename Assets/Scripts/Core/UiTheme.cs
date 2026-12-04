@@ -14,7 +14,7 @@ namespace CardboardPets.Core
         public static readonly Color Ink = new Color(0.20f, 0.12f, 0.07f);
 
         static GUISkin skin;
-        static GUIStyle title, swatch, heading, hint, centered, tag;
+        static GUIStyle title, swatch, heading, hint, centered, tag, slot, slotHot;
         static Font font, fontBold;
 
         /// <summary>Aplica el tema. Llamar al comienzo de OnGUI.</summary>
@@ -32,6 +32,9 @@ namespace CardboardPets.Core
         public static GUIStyle Centered { get { if (skin == null) Build(); return centered; } }
         /// <summary>Etiqueta flotante con el nombre de una criatura (fondo oscuro, borde de cartón).</summary>
         public static GUIStyle Tag { get { if (skin == null) Build(); return tag; } }
+        /// <summary>Casilla de la bandeja de accesorios (miniatura sobre fondo oscuro) y su versión resaltada.</summary>
+        public static GUIStyle Slot { get { if (skin == null) Build(); return slot; } }
+        public static GUIStyle SlotHot { get { if (skin == null) Build(); return slotHot; } }
 
         /// <summary>Panel con título, dibujado con el estilo del tema.</summary>
         public static void Panel(Rect r, string text)
@@ -169,6 +172,15 @@ namespace CardboardPets.Core
             var tagBg = Rounded(32, 11, new Color(0.13f, 0.095f, 0.07f, 0.92f), Kraft, 2);
             tag.normal.background = tagBg;
             tag.normal.textColor = Cream;
+
+            slot = new GUIStyle(label)
+            {
+                alignment = TextAnchor.MiddleCenter, imagePosition = ImagePosition.ImageOnly,
+                border = new RectOffset(9, 9, 9, 9), padding = new RectOffset(5, 5, 5, 5), margin = new RectOffset(3, 3, 3, 3),
+            };
+            slot.normal.background = Rounded(32, 9, new Color(0.10f, 0.075f, 0.055f), new Color(0.46f, 0.31f, 0.18f), 2);
+            slotHot = new GUIStyle(slot);
+            slotHot.normal.background = Rounded(32, 9, new Color(0.17f, 0.12f, 0.08f), Orange, 2);
 
             hint = new GUIStyle(label) { fontSize = 12, fontStyle = FontStyle.Italic };
             hint.normal.textColor = new Color(0.82f, 0.74f, 0.62f);

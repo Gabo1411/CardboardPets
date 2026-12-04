@@ -105,9 +105,11 @@ namespace CardboardPets.Workshop
             knife = new CardKnife(transform);
 
             // Si volvemos desde otra escena con una figura ya recortada, se muestra de nuevo lista.
-            if (!accessoryMode && ShapeStore.HasShape)
+            // Si volvemos desde otra escena con el recorte ya hecho (criatura o accesorio en curso), se muestra de nuevo.
+            bool hasCut = accessoryMode ? AccessoryDraft.Active && AccessoryDraft.HasShape : ShapeStore.HasShape;
+            if (hasCut)
             {
-                cutPolygon = new List<Vector2>(ShapeStore.Current);
+                cutPolygon = new List<Vector2>(accessoryMode ? AccessoryDraft.Polygon : ShapeStore.Current);
                 SpawnPiece(cutPolygon, false);
                 precision = -1f;
                 state = State.Done;
@@ -448,18 +450,24 @@ namespace CardboardPets.Workshop
             trailLine.positionCount = 0;
             state = State.Draw;
             message = "Cartón descartado. Podés dibujar de nuevo.";
-            if (!accessoryMode) ShapeStore.Clear();
+            if (accessoryMode) AccessoryDraft.Clear(); else ShapeStore.Clear();
         }
 
         // ------------------------------------------------------------------ UI (IMGUI)
 
-        void SaveAccessory(bool goBack)
+        /// <summary>Pasa el accesorio recortado a la extrusión (y luego a la pintura).</summary>
+        void NextForAccessory()
         {
             if (cutPolygon == null) return;
-            var data = AccessoryStore.Add(cutPolygon);
-            if (goBack) { SceneManager.LoadScene(SceneNames.Personalizar); return; }
-            Discard();
-            message = $"«{data.Name}» guardado. Podés recortar otro.";
+            AccessoryDraft.Begin(cutPolygon);
+            SceneManager.LoadScene(SceneNames.Extrusion);
+        }
+
+        /// <summary>Cancela el accesorio en curso y vuelve a personalizar la criatura.</summary>
+        void CancelAccessory()
+        {
+            AccessoryDraft.Clear();
+            SceneManager.LoadScene(SceneNames.Personalizar);
         }
 
         void OnGUI()
@@ -508,12 +516,8 @@ namespace CardboardPets.Workshop
 
             if (accessoryMode)
             {
-                if (state == State.Done)
-                {
-                    if (GUILayout.Button("Guardar y recortar otro")) SaveAccessory(false);
-                    if (GUILayout.Button("Guardar y volver  ▶", GUILayout.Height(34))) SaveAccessory(true);
-                }
-                if (GUILayout.Button("◀  Volver sin guardar")) SceneManager.LoadScene(SceneNames.Personalizar);
+                if (state == State.Done && GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) NextForAccessory();
+                if (GUILayout.Button("◀  Volver")) CancelAccessory();
             }
             else if (state == State.Done && GUILayout.Button("Siguiente  ▶", GUILayout.Height(34)))
                 SceneManager.LoadScene(SceneNames.Extrusion);

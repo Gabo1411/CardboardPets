@@ -276,6 +276,30 @@ namespace CardboardPets.EditorTools
                 gizmo.Tick(cam, start, false, false, true, true);
                 Check("gizmo: mover por el eje X", target.position.x > 0.3f && Mathf.Abs(target.position.y) < 1e-3f, $"({target.position})");
                 gizmo.Dispose();
+
+                Check("gizmo: punto dentro de un cuadrilátero",
+                      TransformGizmo.InQuad(new Vector2(1f, 1f), Vector2.zero, new Vector2(2f, 0f), new Vector2(2f, 2f), new Vector2(0f, 2f)) &&
+                      !TransformGizmo.InQuad(new Vector2(3f, 1f), Vector2.zero, new Vector2(2f, 0f), new Vector2(2f, 2f), new Vector2(0f, 2f)));
+
+                // Accesorio en curso (recorte -> extrusión -> pintura) y bandeja
+                AccessoryDraft.Clear();
+                Check("accesorio en curso: inactivo al inicio", !AccessoryDraft.Active && !ActiveWork.IsAccessory);
+                AccessoryDraft.Begin(new List<Vector2> { new(0, 0), new(2, 0), new(2, 2), new(0, 2) });
+                Check("accesorio en curso: ActiveWork usa el accesorio", ActiveWork.IsAccessory && ActiveWork.HasShape && ActiveWork.Shape.Count == 4);
+                var layer = new Color32[4];
+                var paintTex = new Texture2D(2, 2);
+                AccessoryDraft.SavePaint(layer, 2, paintTex);
+                Check("accesorio en curso: guarda la pintura", ActiveWork.HasPaint && ActiveWork.PaintSize == 2);
+                AccessoryDraft.Begin(new List<Vector2> { new(0, 0), new(2, 0), new(2, 2), new(0, 2) });
+                Check("accesorio en curso: misma forma conserva la pintura", ActiveWork.HasPaint);
+                AccessoryDraft.Begin(new List<Vector2> { new(0, 0), new(3, 0), new(3, 3), new(0, 3) });
+                Check("accesorio en curso: otra forma descarta la pintura", !ActiveWork.HasPaint);
+                AccessoryDraft.Clear();
+                Object.DestroyImmediate(paintTex);
+
+                var painted = AccessoryStore.Add(Star(), "Pintada", CardboardTextures.CreateTinted(Color.red, 64, 1));
+                Check("accesorios: tienen miniatura y pintura", painted.Thumb != null && painted.Face != null && painted.Thumb.width == 64);
+                Check("accesorios: el material usa la pintura", AccessoryView.FaceFor(painted).mainTexture == painted.Face);
                 Object.DestroyImmediate(target.gameObject);
                 Object.DestroyImmediate(camGo);
                 AccessoryStore.ClearPlaced();

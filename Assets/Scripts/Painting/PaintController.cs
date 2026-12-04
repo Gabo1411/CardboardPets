@@ -26,7 +26,8 @@ namespace CardboardPets.Painting
         [Range(0f, 1f)] public float hardness = 0.7f;
 
         // Mismo grosor relativo que el visor de extrusión (0.25 sobre una pieza de 3 unidades).
-        float Thickness => ExtrusionDefaults.ThicknessFor(creatureSize);
+        // Un accesorio recuerda el grosor (relativo a su tamaño) elegido en la extrusión.
+        float Thickness => ActiveWork.IsAccessory ? AccessoryDraft.Thickness * creatureSize : ExtrusionDefaults.ThicknessFor(creatureSize);
 
         static readonly string[] PresetNames = System.Array.FindAll(SampleShapes.Names, n => n != SampleShapes.Names[0]);
 
@@ -102,7 +103,7 @@ namespace CardboardPets.Painting
             wheel.SetColor(new Color(0.88f, 0.18f, 0.16f));
             cursorRing = MakeRing();
 
-            sampleIndex = ShapeStore.HasShape ? 0 : 3;
+            sampleIndex = ActiveWork.HasShape ? 0 : 3;
             LoadShape(sampleIndex);
         }
 
@@ -123,8 +124,8 @@ namespace CardboardPets.Painting
         void LoadShape(int index)
         {
             sampleIndex = index;
-            List<Vector2> poly = index == 0 && ShapeStore.HasShape
-                ? new List<Vector2>(ShapeStore.Current)
+            List<Vector2> poly = index == 0 && ActiveWork.HasShape
+                ? new List<Vector2>(ActiveWork.Shape)
                 : SampleShapes.Get(Mathf.Max(1, index));
 
             if (!PolygonUtils.TryClean(poly, 0.0005f, 1e-4f, out var clean, out string err))
@@ -147,8 +148,8 @@ namespace CardboardPets.Painting
             creature.GetComponent<MeshFilter>().sharedMesh = mesh;
 
             // Lienzo: retoma la pintura previa solo para la pieza del taller.
-            Color32[] existing = index == 0 && PaintStore.Layer != null && PaintStore.Size == canvasSize
-                ? PaintStore.Layer : null;
+            Color32[] existing = index == 0 && ActiveWork.PaintLayer != null && ActiveWork.PaintSize == canvasSize
+                ? ActiveWork.PaintLayer : null;
             canvas = new PaintCanvas(canvasSize, basePixels, existing);
             if (paintMat == null) paintMat = CardboardTextures.LitMaterial(canvas.Texture, 0.12f);
             else paintMat.mainTexture = canvas.Texture;
@@ -163,6 +164,7 @@ namespace CardboardPets.Painting
 
         void RecreateAccessories()
         {
+            if (ActiveWork.IsAccessory) return;               // fabricando un accesorio: no hay accesorios pegados que mostrar
             if (accessories != null) accessories.Dispose();
             accessories = new AccessoryEditor(cam, creature.transform, creatureSize, sourceBounds.height, Thickness);
             accessories.BeforeLeave = SaveToStore;
@@ -171,7 +173,7 @@ namespace CardboardPets.Painting
 
         void SetTab(Tab t)
         {
-            if (t == tab) return;
+            if (t == tab || accessories == null) return;
             if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
             holding = false;
             if (t == Tab.Accessories) accessories.Enter(yaw, pitch, dist);
@@ -181,7 +183,7 @@ namespace CardboardPets.Painting
 
         void SaveToStore()
         {
-            if (sampleIndex == 0 && canvas != null) PaintStore.Save(canvas.Layer, canvas.Size, canvas.Texture);
+            if (sampleIndex == 0 && canvas != null) ActiveWork.SavePaint(canvas.Layer, canvas.Size, canvas.Texture);
         }
 
         void OnDestroy()
@@ -227,7 +229,7 @@ namespace CardboardPets.Painting
         {
             if (canvas == null) return;
             if (previewing) { UpdatePreview(); return; }
-            if (tab == Tab.Accessories)
+            if (tab == Tab.Accessories && accessories != null)
             {
                 cursorRing.enabled = false;
                 accessories.Tick(PointerOverPanel(), Time.deltaTime);
@@ -334,17 +336,20 @@ namespace CardboardPets.Painting
             if (previewing) { DrawPreviewUI(s); return; }
             panelRect = new Rect(10, 10, 330, Mathf.Min(690f, Screen.height / s - 20f));
 
-            UiTheme.Panel(panelRect, "Personalizar a tu criatura");
+            UiTheme.Panel(panelRect, ActiveWork.IsAccessory ? "Accesorios · Pintura" : "Personalizar a tu criatura");
             GUILayout.BeginArea(new Rect(panelRect.x + 10, panelRect.y + 34, panelRect.width - 20, panelRect.height - 42));
             panelScroll = GUILayout.BeginScrollView(panelScroll);
 
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Toggle(tab == Tab.Paint, "Pintar", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Paint);
-            if (GUILayout.Toggle(tab == Tab.Accessories, "Accesorios", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Accessories);
-            GUILayout.EndHorizontal();
-            GUILayout.Space(4);
+            if (accessories != null)
+            {
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Toggle(tab == Tab.Paint, "Pintar", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Paint);
+                if (GUILayout.Toggle(tab == Tab.Accessories, "Accesorios", GUI.skin.button, GUILayout.Height(28))) SetTab(Tab.Accessories);
+                GUILayout.EndHorizontal();
+                GUILayout.Space(4);
+            }
 
-            if (tab == Tab.Accessories) accessories.DrawPanel();
+            if (tab == Tab.Accessories && accessories != null) { accessories.PanelRect = panelRect; accessories.GuiScale = s; accessories.DrawPanel(); }
             else
             {
             GUILayout.BeginHorizontal();
@@ -379,7 +384,7 @@ namespace CardboardPets.Painting
             if (GUILayout.Button("Borrar todo")) canvas.FillAll(Color, 1f, true);
             GUILayout.EndHorizontal();
 
-            if (!ShapeStore.HasShape || sampleIndex != 0)
+            if (!ActiveWork.HasShape || sampleIndex != 0)
             {
                 GUILayout.Space(4);
                 GUILayout.Label("Silueta de prueba (no hay recorte del taller):");
@@ -397,11 +402,26 @@ namespace CardboardPets.Painting
             }
 
             GUILayout.Space(8);
-            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) StartPreview();
-            if (GUILayout.Button("◀  Volver")) { SaveToStore(); accessories.SyncAll(); SceneManager.LoadScene(SceneNames.Extrusion); }
+            if (ActiveWork.IsAccessory)
+            {
+                // Fabricando un accesorio: se le pone nombre y se guarda en la bandeja.
+                GUILayout.Label("Nombre del accesorio", UiTheme.Heading);
+                if (string.IsNullOrEmpty(accessoryName)) accessoryName = AccessoryStore.NextDefaultName();
+                accessoryName = GUILayout.TextField(accessoryName, 20);
+                if (GUILayout.Button("Guardar accesorio  ▶", GUILayout.Height(34))) SaveAccessory();
+                if (GUILayout.Button("◀  Volver")) { SaveToStore(); SceneManager.LoadScene(SceneNames.Extrusion); }
+            }
+            else
+            {
+                if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) StartPreview();
+                if (GUILayout.Button("◀  Volver")) { SaveToStore(); accessories.SyncAll(); SceneManager.LoadScene(SceneNames.Extrusion); }
+            }
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+
+            // Miniatura que se arrastra desde la bandeja (se dibuja fuera del panel para no recortarse).
+            if (accessories != null && tab == Tab.Accessories) accessories.DrawOverlay();
         }
 
         // ------------------------------------------------------------------ Vista previa / entrega a la mesa
@@ -410,6 +430,21 @@ namespace CardboardPets.Painting
         float previewT;
         GameObject previewShadow;
         string creatureName = "";
+
+        string accessoryName = "";
+
+        /// <summary>Guarda el accesorio pintado en la bandeja y vuelve a personalizar la criatura.</summary>
+        void SaveAccessory()
+        {
+            if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
+            canvas.Apply();
+            SaveToStore();
+            var face = Instantiate(canvas.Texture);
+            face.name = "AccessoryFace";
+            AccessoryStore.Add(source, accessoryName, face, AccessoryDraft.Thickness);
+            AccessoryDraft.Clear();
+            SceneManager.LoadScene(SceneNames.Personalizar);
+        }
 
         void StartPreview()
         {

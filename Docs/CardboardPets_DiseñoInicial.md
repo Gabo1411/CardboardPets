@@ -40,7 +40,7 @@ Simulador de mascotas virtuales donde el jugador crea criaturas dibujando, recor
 - **Dibujo de contorno:** trazo libre con el mouse.
 - **Recorte:** el jugador arrastra un cúter 3D siguiendo la línea (deja una ranura, suelta virutas y la pieza se despega dejando un hueco); la precisión/pulso afecta el borde (imperfección artesanal).
 - **Personalizar a tu criatura (una sola escena):** pestaña *Pintar* (pincel, borrador, rueda de color) y pestaña *Accesorios* (pegar piezas de cartón sobre la criatura y moverlas, girarlas y escalarlas con gizmos de Mover/Rotar/Escalar; la cámara es libre y se centra en el accesorio seleccionado).
-- **Accesorios (escena aparte):** desde la personalización se entra a una escena de taller donde el jugador recorta sus propias piezas con el cúter, a pulso o de forma automática. Al guardarlas quedan en su biblioteca y se pegan desde la pestaña *Accesorios*.
+- **Accesorios (escena aparte):** desde la personalización se entra a un taller donde el jugador crea su propio accesorio con el mismo proceso que la criatura: recorte con el cúter (a pulso o automático) → extrusión → pintura. Al guardarlo queda en la **bandeja** de accesorios (desplegable), de donde se arrastra sobre la criatura; ya pegado se agarra y se desplaza, o se afina con los gizmos Mover / Rotar / Escalar (movimiento suavizado, Ctrl para ajustar a pasos).
 - **Finalizar:** convierte la pieza en criatura (malla extruida con grosor, borde de cartón corrugado visible).
 - Fuera de alcance v1: pliegues, piezas ensambladas, volumen real.
 

@@ -36,7 +36,8 @@ namespace CardboardPets.Viewer
 
         void Awake()
         {
-            thickness = DefaultThickness; // ignora el valor guardado en la escena
+            // Ignora el valor guardado en la escena; un accesorio recuerda el grosor que se le eligió.
+            thickness = ActiveWork.IsAccessory ? Mathf.Clamp(AccessoryDraft.Thickness * creatureSize, 0.02f, 0.6f) : DefaultThickness;
 
             cam = Camera.main;
             cam.orthographic = false;
@@ -71,9 +72,9 @@ namespace CardboardPets.Viewer
         void LoadShape()
         {
             List<Vector2> poly;
-            if (ShapeStore.HasShape)
+            if (ActiveWork.HasShape)
             {
-                poly = new List<Vector2>(ShapeStore.Current);
+                poly = new List<Vector2>(ActiveWork.Shape);
                 status = "";
             }
             else
@@ -94,9 +95,9 @@ namespace CardboardPets.Viewer
 
         Material FrontMaterial()
         {
-            if (ShapeStore.HasShape && PaintStore.HasPaint)
+            if (ActiveWork.HasShape && ActiveWork.HasPaint)
             {
-                if (paintedMat == null) paintedMat = CardboardTextures.LitMaterial(PaintStore.Final);
+                if (paintedMat == null) paintedMat = CardboardTextures.LitMaterial(ActiveWork.PaintFinal);
                 return paintedMat;
             }
             return plainMat;
@@ -123,6 +124,7 @@ namespace CardboardPets.Viewer
             vertCount = mesh.vertexCount;
             triCount = (int)((mesh.GetIndexCount(0) + mesh.GetIndexCount(1) + mesh.GetIndexCount(2)) / 3);
             lastThickness = thickness;
+            if (ActiveWork.IsAccessory) AccessoryDraft.Thickness = thickness / creatureSize;
         }
 
         // ------------------------------------------------------------------ Cámara / entrada
@@ -176,7 +178,7 @@ namespace CardboardPets.Viewer
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
             panelRect = new Rect(10, 10, 320, 270);
 
-            UiTheme.Panel(panelRect, "Taller · Extrusión a cartón");
+            UiTheme.Panel(panelRect, ActiveWork.IsAccessory ? "Accesorios · Extrusión" : "Taller · Extrusión a cartón");
             GUILayout.BeginArea(new Rect(panelRect.x + 12, panelRect.y + 36, panelRect.width - 24, panelRect.height - 46));
 
             GUILayout.Label($"Grosor: {thickness:0.00}");
@@ -189,8 +191,8 @@ namespace CardboardPets.Viewer
                 GUILayout.Label("<color=#ffd27f>" + status + "</color>", Rich());
 
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) SceneManager.LoadScene("P3_Personalizar");
-            if (GUILayout.Button("◀  Volver")) SceneManager.LoadScene("P1_Recorte");
+            if (GUILayout.Button("Siguiente  ▶", GUILayout.Height(34))) SceneManager.LoadScene(SceneNames.Personalizar);
+            if (GUILayout.Button("◀  Volver")) SceneManager.LoadScene(ActiveWork.IsAccessory ? SceneNames.Accesorios : SceneNames.Recorte);
             GUILayout.EndArea();
         }
 

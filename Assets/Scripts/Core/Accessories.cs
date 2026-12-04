@@ -3,12 +3,17 @@ using UnityEngine;
 
 namespace CardboardPets.Core
 {
-    /// <summary>Un accesorio recortado por el jugador: solo la forma (centrada, dimensión mayor = 1) y su grosor.</summary>
+    /// <summary>Un accesorio terminado: forma (centrada, dimensión mayor = 1), grosor, pintura y miniatura.</summary>
     public class AccessoryData
     {
+        public const float DefaultThickness = 0.25f / 3f;     // relativo a la dimensión mayor (= 1); igual que el cuerpo (0.25 sobre 3)
+
         public string Name;
         public Vector2[] Polygon;            // CCW, centrado en el centro de su caja, dimensión mayor = 1
-        public float Thickness = 0.1f;       // en unidades del accesorio (se escala con él)
+        public float Thickness = DefaultThickness;
+        public Texture2D Face;               // pintura del frente (null = cartón liso)
+        public Texture2D Thumb;              // miniatura para la bandeja
+        public Material FaceMaterial;        // material con la pintura (se crea al usarlo)
     }
 
     /// <summary>Un accesorio pegado sobre una criatura: qué pieza es y su posición/giro/escala en el espacio de la criatura.</summary>
@@ -24,8 +29,8 @@ namespace CardboardPets.Core
     }
 
     /// <summary>
-    /// Puente entre escenas: la biblioteca de piezas recortadas en la escena de accesorios y los accesorios
-    /// ya pegados a la criatura que se está personalizando. Cambiar la forma de la criatura los descarta.
+    /// Puente entre escenas: la bandeja de accesorios terminados y los ya pegados a la criatura que se está
+    /// personalizando. Cambiar la forma de la criatura descarta los pegados (la bandeja se conserva).
     /// </summary>
     public static class AccessoryStore
     {
@@ -38,27 +43,139 @@ namespace CardboardPets.Core
 
         public static string NextDefaultName() => "Accesorio " + (counter + 1);
 
-        /// <summary>Normaliza el polígono recortado (centro de su caja en el origen, mayor dimensión 1) y lo guarda.</summary>
-        public static AccessoryData Add(IList<Vector2> polygon, string name = null)
+        /// <summary>Normaliza el polígono (centro de su caja en el origen, mayor dimensión 1) y guarda el accesorio.</summary>
+        public static AccessoryData Add(IList<Vector2> polygon, string name = null, Texture2D face = null, float thickness = AccessoryData.DefaultThickness)
         {
             Rect b = PolygonUtils.Bounds(polygon);
             float k = 1f / Mathf.Max(b.width, b.height, 1e-4f);
             var list = new List<Vector2>(polygon.Count);
             foreach (var pt in polygon) list.Add((pt - b.center) * k);
             PolygonUtils.EnsureCounterClockwise(list);          // la extrusión espera sentido antihorario
-            var pts = list.ToArray();
 
             counter++;
             var data = new AccessoryData
             {
                 Name = string.IsNullOrWhiteSpace(name) ? "Accesorio " + counter : name.Trim(),
-                Polygon = pts,
+                Polygon = list.ToArray(),
+                Thickness = thickness,
+                Face = face,
             };
+            data.Thumb = AccessoryThumb.Build(data);
             library.Add(data);
             return data;
         }
 
         public static void ClearPlaced() => placed.Clear();
+    }
+
+    /// <summary>
+    /// El accesorio que se está fabricando (recorte -> extrusión -> pintura). Mientras está activo, las
+    /// escenas de extrusión y pintura trabajan con él en lugar de con la criatura.
+    /// </summary>
+    public static class AccessoryDraft
+    {
+        public static bool Active { get; private set; }
+        public static List<Vector2> Polygon { get; private set; }
+        public static bool HasShape => Polygon != null && Polygon.Count >= 3;
+        public static float Thickness = AccessoryData.DefaultThickness;     // relativo a la dimensión mayor
+
+        public static Color32[] Layer { get; private set; }
+        public static int Size { get; private set; }
+        public static Texture2D Final { get; private set; }
+        public static bool HasPaint => Final != null;
+
+        public static void Begin(IList<Vector2> polygon)
+        {
+            // Si es otra forma distinta se descarta la pintura anterior.
+            bool same = HasShape && Polygon.Count == polygon.Count;
+            if (same) for (int i = 0; i < polygon.Count; i++) if ((Polygon[i] - polygon[i]).sqrMagnitude > 1e-8f) { same = false; break; }
+            Polygon = new List<Vector2>(polygon);
+            Active = true;
+            if (!same) { Layer = null; Size = 0; Final = null; }
+        }
+
+        public static void SavePaint(Color32[] layer, int size, Texture2D final)
+        {
+            Layer = (Color32[])layer.Clone();
+            Size = size;
+            Final = final;
+        }
+
+        public static void Clear()
+        {
+            Active = false;
+            Polygon = null;
+            Layer = null;
+            Size = 0;
+            Final = null;
+            Thickness = AccessoryData.DefaultThickness;
+        }
+    }
+
+    /// <summary>La forma con la que se trabaja ahora: la criatura o, si hay uno en curso, el accesorio.</summary>
+    public static class ActiveWork
+    {
+        public static bool IsAccessory => AccessoryDraft.Active;
+        public static bool HasShape => IsAccessory ? AccessoryDraft.HasShape : ShapeStore.HasShape;
+        public static List<Vector2> Shape => IsAccessory ? AccessoryDraft.Polygon : ShapeStore.Current;
+        public static bool HasPaint => IsAccessory ? AccessoryDraft.HasPaint : PaintStore.HasPaint;
+        public static Color32[] PaintLayer => IsAccessory ? AccessoryDraft.Layer : PaintStore.Layer;
+        public static int PaintSize => IsAccessory ? AccessoryDraft.Size : PaintStore.Size;
+        public static Texture2D PaintFinal => IsAccessory ? AccessoryDraft.Final : PaintStore.Final;
+
+        public static void SavePaint(Color32[] layer, int size, Texture2D final)
+        {
+            if (IsAccessory) AccessoryDraft.SavePaint(layer, size, final);
+            else PaintStore.Save(layer, size, final);
+        }
+    }
+
+    /// <summary>Miniatura de un accesorio (silueta rellena con su pintura y borde oscuro) para la bandeja.</summary>
+    public static class AccessoryThumb
+    {
+        public static Texture2D Build(AccessoryData d, int size = 64)
+        {
+            var poly = d.Polygon;
+            Rect b = PolygonUtils.Bounds(poly);
+            float uvScale = 1f / Mathf.Max(b.width, b.height, 1e-4f);
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "AccessoryThumb"
+            };
+            var px = new Color32[size * size];
+            Color kraft = new Color(0.78f, 0.60f, 0.39f);
+            float px1 = 1.12f / size;                        // tamaño de un píxel en unidades del accesorio
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    Vector2 p = new Vector2((x + 0.5f) / size - 0.5f, (y + 0.5f) / size - 0.5f) * 1.12f;
+                    float outside = PolygonUtils.DistanceToPolygon(poly, p);
+                    if (outside > px1 * 1.5f) { px[y * size + x] = new Color(0, 0, 0, 0); continue; }
+
+                    float edge = EdgeDistance(poly, p);
+                    Color c;
+                    if (d.Face != null)
+                        c = d.Face.GetPixelBilinear((p.x - b.xMin) * uvScale, (p.y - b.yMin) * uvScale);
+                    else
+                        c = kraft * (1f + (Mathf.PerlinNoise(x * 0.4f, y * 0.4f) - 0.5f) * 0.12f);
+                    c.a = 1f;
+                    float rim = Mathf.Clamp01(edge / (px1 * 2.2f));
+                    c = Color.Lerp(new Color(0.20f, 0.12f, 0.07f), c, rim);
+                    c.a = outside <= 0f ? 1f : Mathf.Clamp01(1f - outside / (px1 * 1.5f));
+                    px[y * size + x] = c;
+                }
+            tex.SetPixels32(px);
+            tex.Apply(true);
+            return tex;
+        }
+
+        static float EdgeDistance(IList<Vector2> poly, Vector2 q)
+        {
+            float best = float.MaxValue;
+            for (int i = 0, n = poly.Count, j = n - 1; i < n; j = i++)
+                best = Mathf.Min(best, PolygonUtils.DistanceToSegment(q, poly[i], poly[j]));
+            return best;
+        }
     }
 
     /// <summary>Marca el objeto de un accesorio pegado y limpia su malla al destruirse.</summary>
@@ -81,15 +198,23 @@ namespace CardboardPets.Core
         void OnDestroy() { if (mesh != null) Scenery.Kill(mesh); }
     }
 
-    /// <summary>Construye el objeto 3D (lámina de cartón extruida) de un accesorio.</summary>
+    /// <summary>Construye el objeto 3D (lámina de cartón extruida y pintada) de un accesorio.</summary>
     public static class AccessoryView
     {
-        static Material face, edge;
+        static Material plainFace, edge;
 
         static void EnsureMaterials()
         {
-            if (face == null) face = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(256, 21));
+            if (plainFace == null) plainFace = CardboardTextures.LitMaterial(CardboardTextures.CreateFace(256, 21));
             if (edge == null) edge = CardboardTextures.LitMaterial(CardboardTextures.CreateEdge());
+        }
+
+        public static Material FaceFor(AccessoryData d)
+        {
+            EnsureMaterials();
+            if (d.Face == null) return plainFace;
+            if (d.FaceMaterial == null) d.FaceMaterial = CardboardTextures.LitMaterial(d.Face, 0.12f);
+            return d.FaceMaterial;
         }
 
         public static GameObject Create(PlacedAccessory p, Transform parent, bool withCollider)
@@ -103,7 +228,7 @@ namespace CardboardPets.Core
 
             var mesh = CardboardMeshBuilder.Build(new List<Vector2>(p.Data.Polygon), p.Data.Thickness, 0.3f);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterials = new[] { face, edge, face };
+            go.AddComponent<MeshRenderer>().sharedMaterials = new[] { FaceFor(p.Data), edge, plainFace };
             if (withCollider) go.AddComponent<MeshCollider>().sharedMesh = mesh;
             go.AddComponent<AccessoryInstance>().Bind(p, mesh);
             return go;

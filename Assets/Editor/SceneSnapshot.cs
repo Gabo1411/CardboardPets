@@ -102,6 +102,17 @@ namespace CardboardPets.EditorTools
                 });
                 Shoot<TableController>("P4_Mesa", dir, "P4_mesa_sala", c => PrepareTable(c, 55f, 30f, 18f, false));
                 Shoot<TableController>("P4_Mesa", dir, "P4_mesa_ventana", c => PrepareTable(c, -90f, 32f, 18f, false));
+                // Accesorio en curso: la extrusión y la pintura trabajan con él en vez de con la criatura
+                CardboardPets.Core.AccessoryDraft.Begin(CardboardPets.Core.SampleShapes.Get(1));
+                Shoot<ExtrusionViewer>("P2_Extrusion", dir, "P2_accesorio_extrusion", c => Invoke(c, "Update"));
+                Shoot<PaintController>("P3_Personalizar", dir, "P3_accesorio_pintura", c => Invoke(c, "Update"));
+                CardboardPets.Core.AccessoryDraft.Clear();
+
+                // Miniatura de un accesorio pintado (bandeja)
+                var tinted = CardboardPets.Core.CardboardTextures.CreateTinted(new Color(0.95f, 0.45f, 0.6f), 256, 7);
+                var thumbData = CardboardPets.Core.AccessoryStore.Add(CardboardPets.Core.SampleShapes.Get(8), "Corazón", tinted);
+                File.WriteAllBytes(Path.Combine(dir, "bandeja_miniatura.png"), thumbData.Thumb.EncodeToPNG());
+
                 // Cursor de la mesa (pompón) sobre fondo de la mesa, para revisar su aspecto
                 var gc = new CardboardPets.Core.GameCursor();
                 var pom = (Texture2D)typeof(CardboardPets.Core.GameCursor).GetField("pompom", Any).GetValue(gc);

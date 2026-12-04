@@ -7,15 +7,20 @@ using UnityEngine.SceneManagement;
 namespace CardboardPets.Painting
 {
     /// <summary>
-    /// Pestaña "Accesorios" de Personalizar a tu criatura: pegar piezas de cartón sobre la criatura y
-    /// moverlas, girarlas y escalarlas con gizmos. La cámara es libre (orbita con clic derecho, zoom con la
-    /// rueda) pero siempre centrada en el accesorio seleccionado (o en la criatura si no hay ninguno).
+    /// Pestaña "Accesorios" de Personalizar a tu criatura. Los accesorios terminados viven en una bandeja
+    /// desplegable: se arrastran desde ella hasta la criatura y, ya pegados, se agarran y se desplazan
+    /// directamente o se afinan con gizmos de Mover / Rotar / Escalar. La cámara es libre (orbita con clic
+    /// derecho, zoom con la rueda) y siempre se centra en el accesorio seleccionado.
     /// </summary>
     public class AccessoryEditor
     {
         public TransformGizmo Gizmo { get; private set; }
         public AccessoryInstance Selected { get; private set; }
         public int Count => items.Count;
+
+        /// <summary>Rectángulo del panel y escala de la interfaz (para saber dónde cae el cursor).</summary>
+        public Rect PanelRect;
+        public float GuiScale = 1f;
 
         /// <summary>Se llama justo antes de salir a otra escena (para guardar la pintura, etc.).</summary>
         public Action BeforeLeave;
@@ -29,7 +34,18 @@ namespace CardboardPets.Painting
         float yaw, pitch, dist;
         Vector3 focus;
         bool focusInit;
-        Vector2 listScroll;
+
+        // bandeja
+        bool trayOpen = true;
+        AccessoryData dragData;                  // accesorio que se arrastra desde la bandeja
+        Vector2 dragStartMouse;
+        bool dragMoved;
+
+        // arrastre directo de un accesorio ya pegado
+        bool bodyDrag;
+        Vector3 bodyDragOffset, bodyDragTarget;
+        Vector2 bodyDragStartMouse;
+        bool bodyDragMoved;
 
         public AccessoryEditor(Camera camera, Transform creatureRoot, float creatureSize, float bodyHeight, float bodyThickness)
         {
@@ -68,20 +84,27 @@ namespace CardboardPets.Painting
             return inst;
         }
 
-        public void AddFromLibrary(AccessoryData d)
+        /// <summary>Pega un accesorio de la bandeja en un punto de la criatura (null = centro, delante).</summary>
+        public AccessoryInstance Place(AccessoryData d, Vector3? facePoint, bool onBack)
         {
             float k = creatureSize / 3f;
+            float sign = onBack ? 1f : -1f;
+            float stack = 0.012f * k * items.Count;                    // evita caras en el mismo plano
+            Vector3 hit = facePoint ?? new Vector3(0.18f * k * items.Count, bodyHeight * 0.55f, 0f);
             var p = new PlacedAccessory
             {
                 Data = d,
                 Scale = Vector3.one * k,
-                // Cada accesorio nuevo queda un poco delante y al costado del anterior (evita caras superpuestas en el mismo plano).
-                Position = new Vector3(0.18f * k * items.Count, bodyHeight * 0.55f,
-                                       -(bodyThickness * 0.5f + d.Thickness * k * (0.5f + 1.1f * items.Count) + 0.01f)),
+                Rotation = onBack ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity,
+                Position = new Vector3(hit.x, hit.y, sign * (bodyThickness * 0.5f + d.Thickness * k * 0.5f + 0.01f + stack)),
             };
             AccessoryStore.Placed.Add(p);
-            Select(Spawn(p));
+            var inst = Spawn(p);
+            Select(inst);
+            return inst;
         }
+
+        public void AddFromLibrary(AccessoryData d) => Place(d, null, false);
 
         public void DeleteSelected()
         {
@@ -122,6 +145,8 @@ namespace CardboardPets.Painting
         public void Exit()
         {
             Gizmo.Hide();
+            dragData = null;
+            bodyDrag = false;
         }
 
         public (float yaw, float pitch, float dist) CameraState => (yaw, pitch, dist);
@@ -133,11 +158,13 @@ namespace CardboardPets.Painting
             bool up = Input.GetMouseButtonUp(0);
 
             HandleShortcuts();
+            TickTrayDrag(overUi, up);
 
-            bool used = Gizmo.Tick(cam, Input.mousePosition, down, held, up, Selected != null);
+            bool used = Gizmo.Tick(cam, Input.mousePosition, down && dragData == null, held, up, Selected != null && dragData == null);
             if (Selected != null && Gizmo.Dragging) Selected.Sync();
 
-            if (down && !used) PickAccessory();
+            if (down && !used && dragData == null) PickAccessory();
+            TickBodyDrag(held, up, dt);
 
             UpdateCamera(overUi, dt);
         }
@@ -153,13 +180,80 @@ namespace CardboardPets.Painting
             if (ctrl && Input.GetKeyDown(KeyCode.D)) DuplicateSelected();
         }
 
+        // ---- arrastrar desde la bandeja hasta la criatura
+
+        void TickTrayDrag(bool overUi, bool up)
+        {
+            if (dragData == null) return;
+            if (!dragMoved && Vector2.Distance(Input.mousePosition, dragStartMouse) > 6f) dragMoved = true;
+            if (!up) return;
+
+            if (!dragMoved) AddFromLibrary(dragData);                           // un clic: se pega en el centro
+            else if (!overUi) DropFromTray(dragData, Input.mousePosition);      // soltado sobre el 3D
+            dragData = null;
+        }
+
+        void DropFromTray(AccessoryData d, Vector2 screenPos)
+        {
+            bool onBack = cam.transform.position.z > 0f;                        // se ve el dorso: se pega por detrás
+            float zFace = onBack ? bodyThickness * 0.5f : -bodyThickness * 0.5f;
+            var ray = cam.ScreenPointToRay(screenPos);
+            var plane = new Plane(Vector3.forward, new Vector3(0f, 0f, zFace));
+            Vector3? point = null;
+            if (plane.Raycast(ray, out float enter)) point = ray.GetPoint(enter);
+            Place(d, point, onBack);
+        }
+
+        // ---- seleccionar y arrastrar un accesorio pegado
+
         void PickAccessory()
         {
             Physics.SyncTransforms();
             var ray = cam.ScreenPointToRay(Input.mousePosition);
             AccessoryInstance hit = null;
-            if (Physics.Raycast(ray, out RaycastHit h, 200f)) hit = h.collider.GetComponentInParent<AccessoryInstance>();
+            Vector3 hitPoint = default;
+            if (Physics.Raycast(ray, out RaycastHit h, 200f))
+            {
+                hit = h.collider.GetComponentInParent<AccessoryInstance>();
+                hitPoint = h.point;
+            }
             Select(hit);
+
+            bodyDrag = hit != null;
+            if (bodyDrag)
+            {
+                bodyDragOffset = hit.transform.position - hitPoint;
+                bodyDragOffset.z = 0f;
+                bodyDragTarget = hit.transform.position;
+                bodyDragStartMouse = Input.mousePosition;
+                bodyDragMoved = false;
+            }
+        }
+
+        void TickBodyDrag(bool held, bool up, float dt)
+        {
+            if (!bodyDrag || Selected == null || Gizmo.Dragging) { if (up) bodyDrag = false; return; }
+            if (up || !held) { bodyDrag = false; Selected?.Sync(); return; }
+
+            if (!bodyDragMoved)
+            {
+                if (Vector2.Distance(Input.mousePosition, bodyDragStartMouse) < 5f) return;     // todavía es un clic
+                bodyDragMoved = true;
+            }
+
+            // Se desliza por el plano de su cara (paralelo al cuerpo de la criatura).
+            var ray = cam.ScreenPointToRay(Input.mousePosition);
+            var t = Selected.transform;
+            var plane = new Plane(Vector3.forward, t.position);
+            if (plane.Raycast(ray, out float enter))
+            {
+                Vector3 want = ray.GetPoint(enter) + bodyDragOffset;
+                want.z = t.position.z;
+                bodyDragTarget = want;
+            }
+            float k = dt <= 0f ? 1f : 1f - Mathf.Exp(-28f * dt);
+            t.position = Vector3.Lerp(t.position, bodyDragTarget, k);
+            Selected.Sync();
         }
 
         void UpdateCamera(bool overUi, float dt)
@@ -186,6 +280,9 @@ namespace CardboardPets.Painting
 
         public void DrawPanel()
         {
+            DrawTray();
+
+            GUILayout.Space(6);
             GUILayout.Label("Herramienta", UiTheme.Heading);
             GUILayout.BeginHorizontal();
             var tool = Gizmo.tool;
@@ -204,17 +301,10 @@ namespace CardboardPets.Painting
                 if (GUILayout.Button("Eliminar (Supr)")) DeleteSelected();
                 GUILayout.EndHorizontal();
             }
-            else GUILayout.Label("Haz clic sobre un accesorio para seleccionarlo.", UiTheme.Hint);
+            else GUILayout.Label("Haz clic sobre un accesorio para seleccionarlo; arrástralo para moverlo.", UiTheme.Hint);
 
             GUILayout.Space(6);
-            GUILayout.Label("Mis accesorios", UiTheme.Heading);
-            if (AccessoryStore.Library.Count == 0)
-                GUILayout.Label("Aún no recortaste ninguno. Crea el primero con el botón de abajo.", UiTheme.Hint);
-            foreach (var d in AccessoryStore.Library)
-                if (GUILayout.Button("+  " + d.Name)) AddFromLibrary(d);
-
-            GUILayout.Space(4);
-            if (GUILayout.Button("✂  Recortar un accesorio nuevo  ▶", GUILayout.Height(30)))
+            if (GUILayout.Button("✂  Crear un accesorio nuevo  ▶", GUILayout.Height(30)))
             {
                 SyncAll();
                 BeforeLeave?.Invoke();
@@ -223,6 +313,58 @@ namespace CardboardPets.Painting
 
             GUILayout.Space(4);
             GUILayout.Label("Clic derecho + arrastrar: orbitar · Rueda: zoom. La cámara se centra en el accesorio seleccionado.", UiTheme.Hint);
+        }
+
+        void DrawTray()
+        {
+            int n = AccessoryStore.Library.Count;
+            if (GUILayout.Button((trayOpen ? "▼  " : "▶  ") + $"Bandeja de accesorios ({n})")) trayOpen = !trayOpen;
+            if (!trayOpen) return;
+
+            if (n == 0)
+            {
+                GUILayout.Label("Aún no hay accesorios. Crea el primero con el botón de abajo: se recorta, se extruye y se pinta como la criatura.", UiTheme.Hint);
+                return;
+            }
+
+            const int cols = 4;
+            const float cell = 62f;
+            var e = Event.current;
+            for (int i = 0; i < n; i += cols)
+            {
+                GUILayout.BeginHorizontal();
+                for (int j = i; j < Mathf.Min(n, i + cols); j++)
+                {
+                    var d = AccessoryStore.Library[j];
+                    Rect r = GUILayoutUtility.GetRect(cell, cell, GUILayout.Width(cell), GUILayout.Height(cell));
+                    bool hot = r.Contains(e.mousePosition) || dragData == d;
+                    GUI.Box(r, new GUIContent(d.Thumb, d.Name), hot ? UiTheme.SlotHot : UiTheme.Slot);
+                    if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+                    {
+                        dragData = d;
+                        dragMoved = false;
+                        dragStartMouse = Input.mousePosition;
+                        e.Use();
+                    }
+                }
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Label("Arrastra un accesorio sobre la criatura (o haz clic para pegarlo al centro).", UiTheme.Hint);
+        }
+
+        /// <summary>Dibujar al final de OnGUI, fuera del panel: la miniatura "fantasma" que sigue al cursor al arrastrar.</summary>
+        public void DrawOverlay()
+        {
+            if (dragData == null || !dragMoved || Event.current.type != EventType.Repaint) return;
+            var m = GUI.matrix;
+            var c = GUI.color;
+            GUI.matrix = Matrix4x4.identity;
+            float s = 72f * Mathf.Max(1f, Screen.height / 720f);
+            Vector2 p = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            GUI.color = new Color(1f, 1f, 1f, 0.9f);
+            GUI.DrawTexture(new Rect(p.x - s * 0.5f, p.y - s * 0.5f, s, s), dragData.Thumb);
+            GUI.matrix = m;
+            GUI.color = c;
         }
     }
 }
