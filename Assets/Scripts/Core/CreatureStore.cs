@@ -1,0 +1,51 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CardboardPets.Core
+{
+    /// <summary>Una criatura finalizada: forma, pintura y última posición en la mesa.</summary>
+    public class CreatureData
+    {
+        public string Name;
+        public Vector2[] Polygon;        // CCW, base en y=0, centrada en x, dimensión mayor = CreatureStore.StandardSize
+        public Texture2D Face;           // textura del frente (null = cartón liso)
+        public float Thickness = 0.25f;
+        public bool HasPosition;         // false = recién llegada del taller (aparece en el centro con humo)
+        public Vector3 Position;
+    }
+
+    /// <summary>Colección de criaturas finalizadas que vive entre escenas.</summary>
+    public static class CreatureStore
+    {
+        public const float StandardSize = 3f;
+
+        static readonly List<CreatureData> items = new List<CreatureData>();
+        static int counter;
+
+        public static IReadOnlyList<CreatureData> All => items;
+        public static int Count => items.Count;
+
+        public static CreatureData Add(IList<Vector2> normalizedPolygon, Texture2D face, float thickness)
+        {
+            var data = new CreatureData
+            {
+                Name = "Criatura " + (++counter),
+                Polygon = new List<Vector2>(normalizedPolygon).ToArray(),
+                Face = face,
+                Thickness = thickness
+            };
+            items.Add(data);
+            return data;
+        }
+
+        public static void Clear()
+        {
+            foreach (var d in items)
+            {
+                if (d.Face == null) continue;
+                if (Application.isPlaying) Object.Destroy(d.Face); else Object.DestroyImmediate(d.Face);
+            }
+            items.Clear();
+        }
+    }
+}

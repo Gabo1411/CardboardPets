@@ -64,7 +64,7 @@ namespace CardboardPets.Viewer
             Destroy(ground.GetComponent<Collider>());
             ground.transform.localScale = new Vector3(2f, 1f, 2f);
             ground.GetComponent<Renderer>().sharedMaterial =
-                CardboardTextures.LitMaterial(MakeWoodTexture(), 0.1f);
+                CardboardTextures.LitMaterial(CardboardTextures.CreateWood(), 0.1f);
 
             lastThickness = thickness;
             LoadShape();
@@ -127,25 +127,6 @@ namespace CardboardPets.Viewer
             vertCount = mesh.vertexCount;
             triCount = (int)((mesh.GetIndexCount(0) + mesh.GetIndexCount(1) + mesh.GetIndexCount(2)) / 3);
             lastThickness = thickness;
-        }
-
-        static Texture2D MakeWoodTexture()
-        {
-            const int size = 256;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat };
-            var px = new Color32[size * size];
-            Color baseCol = new Color(0.55f, 0.4f, 0.28f);
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float g = Mathf.PerlinNoise(x * 0.01f, y * 0.25f) * 0.35f + Mathf.PerlinNoise(x * 0.05f, y * 0.9f) * 0.12f;
-                    Color c = baseCol * (0.78f + g);
-                    c.a = 1f;
-                    px[y * size + x] = c;
-                }
-            tex.SetPixels32(px);
-            tex.Apply(true);
-            return tex;
         }
 
         // ------------------------------------------------------------------ Cámara / entrada

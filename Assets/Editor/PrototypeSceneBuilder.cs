@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using CardboardPets.Painting;
+using CardboardPets.Table;
 using CardboardPets.Viewer;
 using CardboardPets.Workshop;
 using UnityEditor;
@@ -22,12 +23,14 @@ namespace CardboardPets.EditorTools
             string p2 = BuildScene("P2_Extrusion", typeof(ExtrusionViewer));
 
             string p3 = BuildScene("P3_Pintura", typeof(PaintController));
+            string p4 = BuildScene("P4_Mesa", typeof(TableController));
 
             EditorBuildSettings.scenes = new[]
             {
                 new EditorBuildSettingsScene(p1, true),
                 new EditorBuildSettingsScene(p2, true),
                 new EditorBuildSettingsScene(p3, true),
+                new EditorBuildSettingsScene(p4, true),
             };
             AssetDatabase.SaveAssets();
             Debug.Log("[CardboardPets] Escenas generadas: " + p1 + ", " + p2 + ", " + p3);

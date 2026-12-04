@@ -11,5 +11,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/P2_Extrusion.unity
     guid: 118b9ce0bc07ce8468d7b91c00c045d5
+  - enabled: 1
+    path: Assets/Scenes/P3_Pintura.unity
+    guid: 320f610ec3defe749b72c7aa9993dc48
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0

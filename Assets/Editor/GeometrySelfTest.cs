@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 using CardboardPets.Core;
+using CardboardPets.Table;
 using UnityEditor;
 using UnityEngine;
 
@@ -144,9 +145,88 @@ namespace CardboardPets.EditorTools
                 wheel.Destroy();
             }
 
+            // 6) Animación de salto
+            {
+                bool continuous = true, inRange = true;
+                float prev = HopAnimation.Squash(0f);
+                for (int i = 1; i <= 1000; i++)
+                {
+                    float p = i / 1000f;
+                    float sq = HopAnimation.Squash(p);
+                    if (Mathf.Abs(sq - prev) > 0.02f) continuous = false;
+                    if (sq < 0.78f || sq > 1.15f) inRange = false;
+                    prev = sq;
+                }
+                Check("salto: squash continuo", continuous);
+                Check("salto: squash acotado", inRange);
+                Check("salto: empieza y termina en el suelo",
+                      HopAnimation.Height(0f, 1f) == 0f && HopAnimation.Height(1f, 1f) == 0f);
+                float mid = (HopAnimation.Anticipation + (1f - HopAnimation.Landing)) * 0.5f;
+                Check("salto: la cima alcanza la altura máxima", Mathf.Abs(HopAnimation.Height(mid, 2f) - 2f) < 1e-3f);
+                Check("salto: el tambaleo empieza y termina en 0",
+                      Mathf.Abs(HopAnimation.RollShape(0f)) < 1e-5f && Mathf.Abs(HopAnimation.RollShape(1f)) < 1e-5f);
+                Check("salto: easeOutBack llega a 1", Mathf.Abs(HopAnimation.EaseOutBack(1f) - 1f) < 1e-5f);
+            }
+
+            // 7) Colección y simulación de una criatura en la mesa (sin escena)
+            {
+                CreatureStore.Clear();
+                var sq = new List<Vector2> { new(-1, 0), new(1, 0), new(1, 2), new(-1, 2) };
+                var data = CreatureStore.Add(PolygonUtils.NormalizeToBase(sq, CreatureStore.StandardSize), null, 0.25f);
+                Check("colección: agrega", CreatureStore.Count == 1 && !data.HasPosition);
+
+                var ctx = new FakeTable { mat = new Rect(-5f, -3f, 10f, 6f) };
+                var go = new GameObject("TestCreature");
+                var actor = go.AddComponent<CreatureActor>();
+                var plain = CardboardTextures.LitMaterial(null);
+                actor.Init(data, ctx, plain, plain, 0.5f);
+                actor.SpawnAt(Vector2.zero, true);
+
+                bool finite = true, inside = true;
+                float path = 0f, maxLift = 0f;
+                Vector2 last = actor.Ground;
+                for (int i = 0; i < 6000; i++)
+                {
+                    actor.Tick(1f / 60f);
+                    if (!float.IsFinite(actor.Ground.x) || !float.IsFinite(actor.Ground.y) || !float.IsFinite(actor.Lift)) finite = false;
+                    if (!ctx.mat.Contains(actor.Ground)) inside = false;
+                    path += Vector2.Distance(actor.Ground, last);
+                    last = actor.Ground;
+                    maxLift = Mathf.Max(maxLift, actor.Lift);
+                }
+                Check("criatura: valores finitos", finite);
+                Check("criatura: se queda dentro del tapete", inside);
+                Check("criatura: deambula", path > 10f, $"(recorrido={path:0.0})");
+                Check("criatura: salta", maxLift > 0.1f, $"(altura máx={maxLift:0.00})");
+
+                // Agarrar, mover y soltar: debe volver al suelo y quedar quieta/idle
+                actor.Grab(1.4f);
+                actor.SetHeldTarget(new Vector2(2f, 1f));
+                for (int i = 0; i < 120; i++) actor.Tick(1f / 60f);
+                Check("criatura: levantada", actor.Lift > 1.2f && Vector2.Distance(actor.Ground, new Vector2(2f, 1f)) < 0.1f,
+                      $"(lift={actor.Lift:0.00})");
+                actor.Drop();
+                for (int i = 0; i < 240; i++) actor.Tick(1f / 60f);
+                Check("criatura: cae y se asienta", actor.Lift < 0.01f && actor.CurrentMode != CreatureActor.Mode.Falling);
+
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(plain);
+                CreatureStore.Clear();
+            }
+
             sb.AppendLine(fails == 0 ? "RESULTADO: todo OK" : $"RESULTADO: {fails} FALLOS");
             Debug.Log(sb.ToString());
             if (Application.isBatchMode) EditorApplication.Exit(fails == 0 ? 0 : 1);
+        }
+
+        class FakeTable : ITableContext
+        {
+            public Rect mat;
+            public float SurfaceY => 2f;
+            public Rect MatRect => mat;
+            public float CameraYaw => 0f;
+            public Vector2 PickWanderTarget(CreatureActor who) =>
+                new Vector2(Random.Range(mat.xMin + 0.5f, mat.xMax - 0.5f), Random.Range(mat.yMin + 0.5f, mat.yMax - 0.5f));
         }
 
         static List<Vector2> Star()

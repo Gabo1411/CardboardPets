@@ -72,6 +72,63 @@ namespace CardboardPets.Core
             return tex;
         }
 
+        /// <summary>Círculo blanco con borde suave (alfa), para sombras y humo.</summary>
+        public static Texture2D CreateRadialSoft(int size = 64)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
+            };
+            var px = new Color32[size * size];
+            float half = size * 0.5f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Mathf.Sqrt((x + 0.5f - half) * (x + 0.5f - half) + (y + 0.5f - half) * (y + 0.5f - half)) / half;
+                    float a = Mathf.Clamp01(1f - d);
+                    a = a * a * (3f - 2f * a);
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            tex.SetPixels32(px);
+            tex.Apply(false);
+            return tex;
+        }
+
+        /// <summary>Cara de cartón teñida con un color (criaturas de prueba).</summary>
+        public static Texture2D CreateTinted(Color tint, int size = 256, int seed = 1)
+        {
+            var tex = CreateFace(size, seed);
+            var px = tex.GetPixels32();
+            for (int i = 0; i < px.Length; i++)
+            {
+                Color c = px[i];
+                float lum = (c.r + c.g + c.b) / 3f / 0.57f;
+                px[i] = new Color(tint.r * lum, tint.g * lum, tint.b * lum, 1f);
+            }
+            tex.SetPixels32(px);
+            tex.Apply(true);
+            return tex;
+        }
+
+        public static Texture2D CreateWood()
+        {
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat };
+            var px = new Color32[size * size];
+            Color baseCol = new Color(0.55f, 0.4f, 0.28f);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float g = Mathf.PerlinNoise(x * 0.01f, y * 0.25f) * 0.35f + Mathf.PerlinNoise(x * 0.05f, y * 0.9f) * 0.12f;
+                    Color c = baseCol * (0.78f + g);
+                    c.a = 1f;
+                    px[y * size + x] = c;
+                }
+            tex.SetPixels32(px);
+            tex.Apply(true);
+            return tex;
+        }
+
         public static Material LitMaterial(Texture tex, float smoothness = 0.04f)
         {
             var m = new Material(Shader.Find("Standard")) { mainTexture = tex };

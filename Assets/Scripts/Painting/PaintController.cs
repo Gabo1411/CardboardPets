@@ -200,6 +200,7 @@ namespace CardboardPets.Painting
         void Update()
         {
             if (canvas == null) return;
+            if (previewing) { UpdatePreview(); return; }
             HandleShortcuts();
             UpdateCamera();
 
@@ -304,6 +305,7 @@ namespace CardboardPets.Painting
             if (canvas == null) return;
             float s = GuiScale();
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
+            if (previewing) { DrawPreviewUI(s); return; }
             panelRect = new Rect(10, 10, 330, Mathf.Min(690f, Screen.height / s - 20f));
 
             GUI.Box(panelRect, "PROTOTIPO 3 — Pintura");
@@ -374,11 +376,77 @@ namespace CardboardPets.Painting
 
             GUILayout.Space(6);
             if (GUILayout.Button("Exportar textura PNG")) Export();
+            if (GUILayout.Button("Finalizar  ▶  vista previa de la criatura", GUILayout.Height(30))) StartPreview();
             if (GUILayout.Button("Ver en 3D con grosor  ▶  (Prototipo 2)")) { SaveToStore(); SceneManager.LoadScene("P2_Extrusion"); }
             if (GUILayout.Button("◀  Volver al taller (Prototipo 1)")) { SaveToStore(); SceneManager.LoadScene("P1_Recorte"); }
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+        }
+
+        // ------------------------------------------------------------------ Vista previa / entrega a la mesa
+
+        bool previewing;
+        float previewT;
+        GameObject previewShadow;
+        GUIStyle previewTitle;
+
+        void StartPreview()
+        {
+            if (strokeOpen) { canvas.EndStroke(); strokeOpen = false; }
+            holding = false;
+            cursorRing.enabled = false;
+            previewing = true;
+            previewT = 0f;
+            if (previewShadow == null) previewShadow = BlobShadow.Create("PreviewShadow");
+            previewShadow.SetActive(true);
+            canvas.Apply();
+        }
+
+        void EndPreview()
+        {
+            previewing = false;
+            creature.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            if (previewShadow != null) previewShadow.SetActive(false);
+        }
+
+        void UpdatePreview()
+        {
+            previewT += Time.deltaTime;
+            float lift = 0.9f + 0.18f * Mathf.Sin(previewT * 1.6f);
+            creature.transform.SetPositionAndRotation(new Vector3(0f, lift, 0f), Quaternion.Euler(0f, previewT * 40f, 0f));
+
+            Vector3 target = new Vector3(0f, lift + sourceBounds.height * 0.35f, 0f);
+            Quaternion rot = Quaternion.Euler(12f, 0f, 0f);
+            cam.transform.SetPositionAndRotation(target - rot * Vector3.forward * (creatureSize * 2.6f), rot);
+
+            float k = Mathf.InverseLerp(0.72f, 1.08f, lift);
+            BlobShadow.Place(previewShadow, new Vector3(0f, 0.01f, 0f),
+                             creatureSize * 0.42f * Mathf.Lerp(1.05f, 0.9f, k), Mathf.Lerp(0.42f, 0.3f, k));
+        }
+
+        void DrawPreviewUI(float s)
+        {
+            panelRect = Rect.zero;
+            float w = Screen.width / s, h = Screen.height / s;
+
+            if (previewTitle == null)
+                previewTitle = new GUIStyle(GUI.skin.label)
+                    { alignment = TextAnchor.MiddleCenter, fontSize = 22, fontStyle = FontStyle.Bold };
+            GUI.Label(new Rect(0, 18, w, 36), "Vista previa de tu criatura", previewTitle);
+
+            if (GUI.Button(new Rect(20, h - 70, 210, 48), "◀  Seguir pintando")) EndPreview();
+            if (GUI.Button(new Rect(w - 250, h - 70, 230, 48), "Llevar a la mesa  ▶")) BringToTable();
+        }
+
+        void BringToTable()
+        {
+            var normalized = PolygonUtils.NormalizeToBase(source, CreatureStore.StandardSize);
+            var face = Instantiate(canvas.Texture);
+            face.name = "CreatureFace";
+            CreatureStore.Add(normalized, face, Viewer.ExtrusionViewer.DefaultThickness);
+            SaveToStore();
+            SceneManager.LoadScene("P4_Mesa");
         }
 
         static float Slider(string label, float value, float min, float max)

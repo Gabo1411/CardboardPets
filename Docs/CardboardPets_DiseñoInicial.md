@@ -24,6 +24,9 @@ Simulador de mascotas virtuales donde el jugador crea criaturas dibujando, recor
 | Pintura | Solo una cara por ahora; posible futuro: dar vuelta a la criatura y pintar el reverso |
 | Movimiento | Como un juguete movido por un niño: saltitos y tambaleo de lado a lado |
 | Escenas | Taller y Mesa de juegos son escenas separadas |
+| Entrega a la mesa | En la pantalla de pintura, **Finalizar** muestra una vista previa 3D que rota en el aire; abajo a la derecha, **Llevar a la mesa** |
+| Mesa de juegos | Tapete de cartón sobre una mesa de madera; cámara estilo Sims/Animal Crossing |
+| Comportamiento en la mesa | Deambulan solas a saltitos con tambaleo; el jugador las agarra, mueve y suelta; si se sueltan fuera de la mesa reaparecen en el centro con humo |
 | Vertical slice | Taller + crear una criatura + llevarla a la mesa (sin sistema social aún) |
 
 ## 3. Loop central
